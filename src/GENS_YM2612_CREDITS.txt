@@ -1,0 +1,15 @@
+Third-party notice — GENS YM2612 emulator
+
+Source:
+https://github.com/h1romas4/m5stack-synth-emulation
+components/synth/src/ym2612.hpp
+components/synth/src/ym2612.cpp
+
+Original GENS YM2612 authors:
+Copyright (c) 1999-2002 Stéphane Dallongeville
+Copyright (c) 2003-2004 Stéphane Akhoun
+Copyright (c) 2008-2009 David Korth
+
+License: GNU General Public License version 2 or any later version.
+The original source files' copyright and license headers must be retained.
+This project integration does not replace or remove those upstream notices.

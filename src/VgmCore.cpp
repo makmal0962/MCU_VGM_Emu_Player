@@ -33,7 +33,7 @@ void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
   sr_ = VgmRate;
   if (hasYm_) {
     if (ymInitClock_ != h.ymClock) {
-      if (YM2612_Init(static_cast<int>(h.ymClock), static_cast<int>(sr_), 0)) hasYm_ = false;
+      if (YM2612_Init(static_cast<int>(h.ymClock), static_cast<int>(sr_), 1)) hasYm_ = false;
       else ymInitClock_ = h.ymClock;
     }
     if (hasYm_) YM2612_Reset();
@@ -190,6 +190,7 @@ bool VgmCore::drainBlock() {
 
 void VgmCore::onEnd() {
   if (hdr_.loopOffset && loopsLeft_) {
+    Serial.printf("looping, %u loops left\n", (unsigned)loopsLeft_);
     loopsLeft_--;
     ring_.seekTo = hdr_.loopOffset;
     __sync_synchronize();

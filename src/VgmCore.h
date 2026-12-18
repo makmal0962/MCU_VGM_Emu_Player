@@ -3,7 +3,7 @@
 #include "Ring.h"
 #include "Sn76489.h"
 #include "config.h"
-#include "ym2612.hpp"  // GENS YM2612 core
+#include "ym2612.hpp"
 
 struct VgmHeader {
   uint32_t dataOffset;
@@ -11,19 +11,6 @@ struct VgmHeader {
   uint32_t ymClock;
   uint32_t psgClock;
 };
-
-/*
- * YM2612 core integration uses GENS YM2612 emulator:
- * https://github.com/h1romas4/m5stack-synth-emulation
- *
- * Original GENS YM2612 authors:
- * Stéphane Dallongeville (1999-2002)
- * Stéphane Akhoun (2003-2004)
- * David Korth (2008-2009)
- *
- * GENS YM2612 is licensed under GNU GPL v2 or later.
- * Preserve the upstream copyright and license notices in ym2612.hpp/.cpp.
- */
 
 class VgmCore {
 public:

@@ -75,6 +75,7 @@ bool fill(uint32_t target) {
 
 bool pump() {
   if (ring.seekReq) {
+    digitalWrite(2, 1);
     file.seek(ring.seekTo);
     ring.head = 0;
     ring.tail = 0;
@@ -82,6 +83,7 @@ bool pump() {
     fill(4096);
     __sync_synchronize();
     ring.seekReq = false;
+    digitalWrite(2, 0);
     return true;
   }
   return fill(cfg::RingSize);
@@ -210,6 +212,7 @@ void synthTask(void*) {
 
 void setup() {
   Serial.begin(115200);
+  pinMode(2, OUTPUT);
   if (!LittleFS.begin(false)) {
     Serial.println("LittleFS mount failed; run uploadfs");
     return;

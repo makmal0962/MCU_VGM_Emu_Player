@@ -21,14 +21,14 @@ constexpr int PinDout = PIN_I2S_DOUT;
 
 constexpr int DmaBuffers = 8;
 constexpr int DmaFrames = 256;
-constexpr uint32_t Batch = 512;
+constexpr uint32_t Batch = 512; // number of samples to render per i2s_write call
 
 constexpr uint32_t RingSize = 16384;
-constexpr uint32_t PcmBankMax = 65536;
+constexpr uint32_t PcmBankMax = 131072;
 
 constexpr int32_t YmGainQ8 = 230;
 constexpr int32_t PsgGainQ8 = 256;
-constexpr uint8_t LoopRepeats = 1;
+constexpr uint8_t LoopRepeats = 2;
 
 constexpr uint16_t MaxTracks = 128;
 constexpr uint8_t NameLen = 48;

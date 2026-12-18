@@ -24,6 +24,7 @@ constexpr int DmaFrames = 256;
 constexpr uint32_t Batch = 512; // number of samples to render per i2s_write call
 
 constexpr uint32_t RingSize = 16384;
+constexpr uint32_t LoopCacheSize = 8192; // loop-head audio/data runway while LittleFS seeks
 constexpr uint32_t PcmBankMax = 131072;
 
 constexpr int32_t YmGainQ8 = 230;

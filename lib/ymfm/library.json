@@ -1,7 +1,0 @@
-{
-  "name": "ymfm",
-  "version": "0.0.0+7c14828",
-  "description": "Aaron Giles' ymfm (YM2612 subset)",
-  "license": "BSD-3-Clause",
-  "build": { "flags": ["-O3"] }
-}

@@ -3,6 +3,12 @@
 #include "esp_timer.h"
 #include <Arduino.h>
 
+// I moved this so i can use standard toolchain without additional build flags.
+const int16_t Sn76489::Vol[16] = {
+    2048, 1626, 1292, 1026, 815, 647, 514, 408,
+    324, 257, 205, 162, 129, 102, 81, 0
+};
+
 namespace {
 constexpr uint32_t VgmRate = 44100;
 constexpr uint32_t MinBytes = 16;
@@ -28,8 +34,9 @@ void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
   pcmPos_ = 0;
   blkDst_ = nullptr;
   blkRemain_ = 0;
-  ymBufPos_ = 0;
-  ymBufCount_ = 0;
+  pos_ = 0;
+  fmLen_ = 0;
+  psgLen_ = 0;
   sr_ = VgmRate;
   if (hasYm_) {
     if (ymInitClock_ != h.ymClock) {
@@ -44,42 +51,58 @@ void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
 }
 
 
-void VgmCore::render(int16_t& l, int16_t& r) {
+void VgmCore::flushFm(uint32_t upTo) {
+  if (!hasYm_ || upTo <= fmLen_) return;
+  int len = static_cast<int>(upTo - fmLen_);
+  int* b[2] = {fmL_ + fmLen_, fmR_ + fmLen_};
+  int64_t t = esp_timer_get_time();
+  YM2612_ClearBuffer(b, len);
+  YM2612_Update(b, len);
+  YM2612_Timers_Update(len);
+  ymUs += esp_timer_get_time() - t;
+  fmLen_ = upTo;
+}
+
+void VgmCore::flushPsg(uint32_t upTo) {
+  if (!hasPsg_) return;
+  for (; psgLen_ < upTo; psgLen_++)
+    psgBuf_[psgLen_] = static_cast<int16_t>((psg_.sample() * cfg::PsgGainQ8) >> 8);
+}
+
+void VgmCore::renderBlock(int16_t* out, uint32_t n) {
+  if (n > cfg::Batch) n = cfg::Batch;
+  fmLen_ = 0;
+  psgLen_ = 0;
+  for (uint32_t i = 0; i < n;) {
+    pos_ = i;
     parse();
+    uint32_t run = outWait_ ? (outWait_ < n - i ? outWait_ : n - i) : 1;
+    int dl = 0, dr = 0;
+    if (hasYm_) YM2612_GetDac(&dl, &dr);
+    for (uint32_t k = 0; k < run; k++) {
+      dacL_[i + k] = static_cast<int16_t>(dl);
+      dacR_[i + k] = static_cast<int16_t>(dr);
+    }
+    if (outWait_) outWait_ -= run;
+    i += run;
+  }
+  pos_ = n;
+  flushFm(n);
+  flushPsg(n);
 
+  for (uint32_t i = 0; i < n; i++) {
     int32_t L = 0, R = 0;
-
     if (hasYm_) {
-        if (ymBufPos_ >= ymBufCount_) {
-            ymBufPos_ = 0;
-            ymBufCount_ = outWait_ < YmBufSize ? outWait_ : YmBufSize;
-
-            if (ymBufCount_ > 0) {
-                int64_t t = esp_timer_get_time();
-                YM2612_ClearBuffer(ymOut_, static_cast<int>(ymBufCount_));
-                YM2612_Update(ymOut_, static_cast<int>(ymBufCount_));
-                YM2612_DacAndTimers_Update(ymOut_, static_cast<int>(ymBufCount_));
-                ymUs += esp_timer_get_time() - t;
-            }
-        }
-
-        if (ymBufCount_ > 0) {
-            L = (ymL_[ymBufPos_] * cfg::YmGainQ8) >> 8;
-            R = (ymR_[ymBufPos_] * cfg::YmGainQ8) >> 8;
-            ++ymBufPos_;
-        }
+      L = ((fmL_[i] + dacL_[i]) * cfg::YmGainQ8) >> 8;
+      R = ((fmR_[i] + dacR_[i]) * cfg::YmGainQ8) >> 8;
     }
-
     if (hasPsg_) {
-        int32_t p = (psg_.sample() * cfg::PsgGainQ8) >> 8;
-        L += p;
-        R += p;
+      L += psgBuf_[i];
+      R += psgBuf_[i];
     }
-
-    if (outWait_) --outWait_;
-
-    l = L > 32767 ? 32767 : (L < -32768 ? -32768 : L);
-    r = R > 32767 ? 32767 : (R < -32768 ? -32768 : R);
+    out[i * 2] = L > 32767 ? 32767 : (L < -32768 ? -32768 : L);
+    out[i * 2 + 1] = R > 32767 ? 32767 : (R < -32768 ? -32768 : R);
+  }
 }
 
 void VgmCore::parse() {
@@ -101,6 +124,7 @@ void VgmCore::parse() {
 void VgmCore::exec(uint8_t c) {
   switch (c) {
     case 0x50:
+      flushPsg(pos_);
       psg_.write(ring_.pop());
       return;
     case 0x52:
@@ -109,9 +133,11 @@ void VgmCore::exec(uint8_t c) {
       uint8_t d = ring_.pop();
       if (!hasYm_) return;
       if (c == 0x52) {
+        if (a != 0x2A) flushFm(pos_);  // DAC write needs no FM sync
         YM2612_Write(0, a);
         YM2612_Write(1, d);
       } else {
+        flushFm(pos_);
         YM2612_Write(2, a);
         YM2612_Write(3, d);
       }
@@ -190,7 +216,7 @@ bool VgmCore::drainBlock() {
 
 void VgmCore::onEnd() {
   if (hdr_.loopOffset && loopsLeft_) {
-    Serial.printf("looping, %u loops left\n", (unsigned)loopsLeft_);
+    // Serial.printf("looping, %u loops left\n", (unsigned)loopsLeft_);
     loopsLeft_--;
     ring_.seekTo = hdr_.loopOffset;
     __sync_synchronize();

@@ -45,8 +45,7 @@ public:
   }
 
 private:
-  static constexpr int16_t Vol[16] = {2048, 1626, 1292, 1026, 815, 647, 514, 408,
-                                      324,  257,  205,  162,  129, 102, 81,  0};
+  static const int16_t Vol[16];
   static constexpr uint16_t StuckBelow = 6;
 
   void tick() {

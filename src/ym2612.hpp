@@ -148,6 +148,8 @@ void YM2612_Update(int **buf, int length);
 /* Gens */
 
 void YM2612_DacAndTimers_Update(int **buffer, int length);
+void YM2612_Timers_Update(int length);
+void YM2612_GetDac(int *left, int *right);
 void YM2612_Special_Update(void);
 int YM2612_Get_Reg(int regID);
 

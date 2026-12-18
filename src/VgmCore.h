@@ -17,7 +17,7 @@ public:
   explicit VgmCore(Ring& ring);
 
   void start(const VgmHeader& h, uint8_t loopRepeats);
-  void render(int16_t& l, int16_t& r);
+  void renderBlock(int16_t* out, uint32_t n);
 
   uint32_t sampleRate() const { return sr_; }
   bool finished() const { return finished_; }
@@ -26,6 +26,8 @@ public:
 private:
 
   void parse();
+  void flushFm(uint32_t upTo);
+  void flushPsg(uint32_t upTo);
   void exec(uint8_t cmd);
   void addWait(uint32_t vgmSamples);
   void beginBlock();
@@ -55,12 +57,14 @@ private:
   uint8_t* blkDst_ = nullptr;
   uint32_t blkRemain_ = 0;
 
-  static constexpr uint32_t YmBufSize = 512;
-  int ymL_[YmBufSize] = {};
-  int ymR_[YmBufSize] = {};
-  int* ymOut_[2] = { ymL_, ymR_ };
-  uint32_t ymBufPos_ = 0;
-  uint32_t ymBufCount_ = 0;
+  uint32_t pos_ = 0;
+  uint32_t fmLen_ = 0;
+  uint32_t psgLen_ = 0;
+  int fmL_[cfg::Batch];
+  int fmR_[cfg::Batch];
+  int16_t dacL_[cfg::Batch];
+  int16_t dacR_[cfg::Batch];
+  int16_t psgBuf_[cfg::Batch];
 
   uint32_t ymInitClock_ = 0;
 };

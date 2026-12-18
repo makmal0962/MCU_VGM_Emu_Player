@@ -2435,6 +2435,32 @@ int YM2612_Restore_Full(gsx_v7_ym2612 *save)
 /* Gens */
 
 #endif
+void YM2612_Timers_Update(int length)
+{
+	int i = YM2612.TimerBase * length;
+
+	if (YM2612.Mode & 1)
+	{
+		if ((YM2612.TimerAcnt -= i) <= 0)
+		{
+			YM2612.status |= (YM2612.Mode & 0x04) >> 2;
+			YM2612.TimerAcnt += YM2612.TimerAL;
+
+			if (YM2612.Mode & 0x80)
+				CSM_Key_Control();
+		}
+	}
+
+	if (YM2612.Mode & 2)
+	{
+		if ((YM2612.TimerBcnt -= i) <= 0)
+		{
+			YM2612.status |= (YM2612.Mode & 0x08) >> 2;
+			YM2612.TimerBcnt += YM2612.TimerBL;
+		}
+	}
+}
+
 void YM2612_DacAndTimers_Update(int **buffer, int length)
 {
 	int *bufL, *bufR;
@@ -2452,38 +2478,22 @@ void YM2612_DacAndTimers_Update(int **buffer, int length)
 		}
 	}
 
-	i = YM2612.TimerBase * length;
-
-	if (YM2612.Mode & 1)		// Timer A ON ?
-	{
-		//if ((YM2612.TimerAcnt -= 14073) <= 0)           // 13879=NTSC (old: 14475=NTSC  14586=PAL)
-		if ((YM2612.TimerAcnt -= i) <= 0)
-		{
-			YM2612.status |= (YM2612.Mode & 0x04) >> 2;
-			YM2612.TimerAcnt += YM2612.TimerAL;
-
-			// LOG_MSG(ym2612, LOG_MSG_LEVEL_DEBUG1,
-			// 	"Counter A overflow");
-
-			if (YM2612.Mode & 0x80)
-				CSM_Key_Control();
-		}
-	}
-
-	if (YM2612.Mode & 2)		// Timer B ON ?
-	{
-		//if ((YM2612.TimerBcnt -= 14073) <= 0)           // 13879=NTSC (old: 14475=NTSC  14586=PAL)
-		if ((YM2612.TimerBcnt -= i) <= 0)
-		{
-			YM2612.status |= (YM2612.Mode & 0x08) >> 2;
-			YM2612.TimerBcnt += YM2612.TimerBL;
-
-			// LOG_MSG(ym2612, LOG_MSG_LEVEL_DEBUG1,
-			// 	"Counter B overflow");
-		}
-	}
+	YM2612_Timers_Update(length);
 }
 
+void YM2612_GetDac(int *left, int *right)
+{
+	if (YM2612.DAC && YM2612.DACdata && DAC_Enable)
+	{
+		*left = YM2612.DACdata & YM2612.CHANNEL[5].LEFT;
+		*right = YM2612.DACdata & YM2612.CHANNEL[5].RIGHT;
+	}
+	else
+	{
+		*left = 0;
+		*right = 0;
+	}
+}
 
 void YM2612_Special_Update(void)
 {

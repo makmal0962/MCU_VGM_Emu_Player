@@ -10,6 +10,8 @@ struct VgmHeader {
   uint32_t loopOffset;
   uint32_t ymClock;
   uint32_t psgClock;
+  uint32_t totalSamples;   // VGM header total playback samples
+  uint32_t loopSamples;    // VGM header loop segment samples
 };
 
 // VGM command interpreter and mixer for YM2612 (GENS core) + SN76489.
@@ -35,6 +37,10 @@ public:
     bool psgAudible[4];         // volume register is not muted
     bool ymAvailable;
     bool psgAvailable;
+    uint64_t positionSamples;
+    uint64_t durationSamples;
+    float positionSeconds;
+    float durationSeconds;
   };
   void getVisualizerSnapshot(VisualizerSnapshot& snapshot) const;
 
@@ -67,6 +73,8 @@ private:
   bool finished_ = false;
   uint8_t loopsLeft_ = 0;
   uint32_t sr_ = 44100;
+  uint64_t renderedSamples_ = 0;
+  uint64_t durationSamples_ = 0;
   uint32_t outWait_ = 0;  // output samples left before the next command is due
   uint32_t acc_ = 0;      // wait-conversion remainder; always 0 while sr_ == 44100
 

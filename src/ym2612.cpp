@@ -47,6 +47,9 @@
  *  5. YM2612_DacAndTimers_Update split into YM2612_Timers_Update + YM2612_GetDac, so the
  *     caller can mix the DAC per sample while FM is rendered lazily.
  *  6. MAX_UPDATE_LENGTH 4096 -> 1024 (ym2612.hpp); SIN_TAB is const.
+ *  7. YM2612_GetEnvelopeStatus returns a lightweight snapshot of the envelope phase for
+ *     each operator, for visualizers. Each bit represents one operator (bit 0...3). 
+ * 	   A channel can have operators in different phases.
  */
 
 #include "ym2612.hpp"

@@ -11,6 +11,9 @@ struct VgmMetadata {
   char date[24] = {};
   char creator[64] = {};
   char notes[160] = {};
+  uint32_t totalSamples = 0;
+  uint32_t loopSamples = 0;
+  float durationSeconds = 0.0f;
 };
 
 // Read the GD3 tag from a VGM file. Returns false if the file has no valid GD3 tag.

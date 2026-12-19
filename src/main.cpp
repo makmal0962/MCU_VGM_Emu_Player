@@ -46,7 +46,6 @@ File file;
 uint8_t loopCache[cfg::LoopCacheSize];
 uint32_t loopCacheLen = 0;
 
-// File read LED:
 constexpr uint32_t FileReadLedBytes = 1024;
 constexpr uint32_t FileReadLedPulseMs = 10;
 
@@ -100,6 +99,8 @@ bool readHeader(File& f, VgmHeader& h) {
   };
   uint32_t ver = u32(0x08);
   h.psgClock = u32(0x0C) & 0x3FFFFFFF;
+  h.totalSamples = u32(0x18);
+  h.loopSamples = u32(0x20);
   h.ymClock = ver >= 0x110 ? (u32(0x2C) & 0x3FFFFFFF) : 0;
   uint32_t loop = u32(0x1C);
   h.loopOffset = loop ? 0x1C + loop : 0;

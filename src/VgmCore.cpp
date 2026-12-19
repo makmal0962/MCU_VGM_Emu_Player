@@ -35,6 +35,8 @@ void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
   hasYm_ = h.ymClock != 0;
   hasPsg_ = h.psgClock != 0;
   loopsLeft_ = loopRepeats;
+  renderedSamples_ = 0;
+  durationSamples_ = h.totalSamples + (uint64_t)h.loopSamples * loopRepeats;
   finished_ = false;
   outWait_ = 0;
   acc_ = 0;
@@ -107,6 +109,7 @@ void VgmCore::renderBlock(int16_t* out, uint32_t n) {
     i += run;
   }
   pos_ = n;
+  renderedSamples_ += n;
   flushFm(n);
   flushPsg(n);
 
@@ -422,6 +425,10 @@ uint32_t VgmCore::operandLen(uint8_t c) {
 void VgmCore::getVisualizerSnapshot(VisualizerSnapshot& snapshot) const {
   snapshot.ymAvailable = hasYm_;
   snapshot.psgAvailable = hasPsg_;
+  snapshot.positionSamples = renderedSamples_;
+  snapshot.durationSamples = durationSamples_;
+  snapshot.positionSeconds = (float)renderedSamples_ / (float)sr_;
+  snapshot.durationSeconds = (float)durationSamples_ / (float)sr_;
   for (int channel = 0; channel < 6; ++channel) {
     if (hasYm_) YM2612_GetEnvelopeStatus(channel, &snapshot.ym[channel]);
     else snapshot.ym[channel] = {0, 0, 0, 0};

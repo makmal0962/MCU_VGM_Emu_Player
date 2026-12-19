@@ -64,6 +64,16 @@ bool readVgmMetadata(File& f, VgmMetadata& m) {
     if (!f.seek(0) || f.read(h, sizeof h) != sizeof h || memcmp(h, "Vgm ", 4))
       break;
 
+    // VGM timing fields are stored in 44.1 kHz samples.
+    m.totalSamples = (uint32_t)h[0x18] | (uint32_t)h[0x19] << 8 |
+                     (uint32_t)h[0x1A] << 16 | (uint32_t)h[0x1B] << 24;
+    uint8_t timing[4];
+    if (f.seek(0x20) && f.read(timing, sizeof timing) == sizeof timing) {
+      m.loopSamples = (uint32_t)timing[0] | (uint32_t)timing[1] << 8 |
+                      (uint32_t)timing[2] << 16 | (uint32_t)timing[3] << 24;
+    }
+    m.durationSeconds = (float)m.totalSamples / 44100.0f;
+
     // GD3 offset is relative to 0x14, the GD3 offset field itself.
     uint32_t gd3Rel = (uint32_t)h[0x14] | (uint32_t)h[0x15] << 8 |
                       (uint32_t)h[0x16] << 16 | (uint32_t)h[0x17] << 24;
@@ -116,5 +126,7 @@ void printVgmMetadata(const char* filename, const VgmMetadata& m) {
   if (m.date[0]) Serial.printf("  Date: %s\n", m.date);
   if (m.creator[0]) Serial.printf("  VGM creator: %s\n", m.creator);
   if (m.notes[0]) Serial.printf("  Notes: %s\n", m.notes);
+  if (m.totalSamples) Serial.printf("  Duration: %.2f s\n", m.durationSeconds);
+  if (m.loopSamples) Serial.printf("  Loop: %.2f s\n", (float)m.loopSamples / 44100.0f);
 }
 

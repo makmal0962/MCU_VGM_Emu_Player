@@ -53,7 +53,7 @@ public:
         }
     }
 
-    // Read-only register snapshot for a channel visualizer.
+    // Read-only register snapshot for a future channel visualizer.
     uint16_t getRegister(uint8_t index) const {
         return index < 8 ? psgRegisters[index] : 0;
     }

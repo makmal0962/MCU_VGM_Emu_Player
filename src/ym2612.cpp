@@ -20,6 +20,16 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.           *
  ***************************************************************************/
 
+/*
+ * PROJECT INTEGRATION NOTE:
+ * This is the upstream GENS YM2612 emulator source/header used by
+ * the ESP32 VGM player. The implementation models YM2612 FM/DAC
+ * behavior; VgmCore initializes it and submits register writes,
+ * then retrieves rendered samples for mixing. Keep upstream
+ * copyright and GPL terms above intact when modifying/distributing.
+ */
+
+
 /***********************************************************
  *                                                         *
  * YM2612.C : YM2612 emulator                              *
@@ -47,9 +57,6 @@
  *  5. YM2612_DacAndTimers_Update split into YM2612_Timers_Update + YM2612_GetDac, so the
  *     caller can mix the DAC per sample while FM is rendered lazily.
  *  6. MAX_UPDATE_LENGTH 4096 -> 1024 (ym2612.hpp); SIN_TAB is const.
- *  7. YM2612_GetEnvelopeStatus returns a lightweight snapshot of the envelope phase for
- *     each operator, for visualizers. Each bit represents one operator (bit 0...3). 
- * 	   A channel can have operators in different phases.
  */
 
 #include "ym2612.hpp"
@@ -2534,32 +2541,6 @@ int YM2612_Get_Reg(int regID)
 
 	return YM2612.REG[(regID >> 8) & 1][regID & 0xFF];
 }
-
-// Get envelope snapshots for visualizer.
-void YM2612_GetEnvelopeStatus(int channel, YM2612_EnvelopeStatus* status)
-{
-    if (!status) return;
-    status->attackMask = 0;
-    status->decayMask = 0;
-    status->sustainMask = 0;
-    status->releaseMask = 0;
-    if (channel < 0 || channel >= 6) return;
-
-    for (int op = 0; op < 4; ++op)
-    {
-        const int phase = YM2612.CHANNEL[channel].SLOT[op].Ecurp;
-        const uint8_t bit = (uint8_t)(1U << op);
-        switch (phase)
-        {
-            case ATTACK:   status->attackMask  |= bit; break;
-            case DECAY:    status->decayMask   |= bit; break;
-            case SUBSTAIN: status->sustainMask |= bit; break;
-            case RELEASE:  status->releaseMask |= bit; break;
-            default: break;
-        }
-    }
-}
-
 
 void YM2612_ClearBuffer(int **buffer, int length)
 {

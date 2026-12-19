@@ -1,3 +1,16 @@
+/*
+ * FILE: Sn76489.h
+ * PURPOSE: Lightweight SN76489 PSG emulator used by VgmCore.
+ *
+ * Models three programmable square-wave tone channels and one noise channel,
+ * including the chip's latched register-write format, attenuation registers,
+ * tone dividers, and noise LFSR. The internal PSG clock is chipClockHz / 16.
+ *
+ * sample() advances chip ticks using a fixed-point clock accumulator and
+ * averages the ticks within an output sample to reduce aliasing. This is a
+ * compact software approximation for playback, not a cycle-perfect hardware
+ * model. The volume lookup table is defined in VgmCore.cpp.
+ */
 #pragma once
 #include <stdint.h>
 
@@ -51,15 +64,6 @@ public:
         if (latchedRegisterIndex == 6) {
             noiseShiftRegister = 0x8000;
         }
-    }
-
-    // Read-only register snapshot for a future channel visualizer.
-    uint16_t getRegister(uint8_t index) const {
-        return index < 8 ? psgRegisters[index] : 0;
-    }
-
-    bool isChannelAudible(uint8_t channel) const {
-        return channel < 4 && psgRegisters[channel * 2 + 1] != 0x0F;
     }
 
     int32_t sample() {

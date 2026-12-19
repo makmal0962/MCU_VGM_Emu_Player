@@ -1,3 +1,15 @@
+/*
+ * FILE: config.h
+ * PURPOSE: Central compile-time configuration for the ESP32 VGM player.
+ *
+ * Defines I2S pin assignments, audio DMA/batch sizes, VGM ring and loop-cache
+ * capacities, PCM-bank allocation limit, YM/PSG mix gains, loop repetition
+ * count, playlist limits, and a heap diagnostic helper.
+ *
+ * IMPORTANT: cfg::Batch must not exceed MAX_UPDATE_LENGTH in the YM2612 core.
+ * cfg::RingSize must remain a power of two because Ring uses index masking.
+ * Adjust memory-related values with ESP32 heap/stack headroom in mind.
+ */
 #pragma once
 #include <stdint.h>
 #include <Arduino.h>

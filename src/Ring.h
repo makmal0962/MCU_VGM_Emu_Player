@@ -1,14 +1,19 @@
+/*
+ * FILE: Ring.h
+ * PURPOSE: Lock-light byte queue shared by the VGM file reader and synthesizer.
+ *
+ * Byte ring between the file reader (loop task, core 1) and the synth (core 0).
+ * Single producer / single consumer: the reader owns head, the synth owns tail.
+ *
+ * Loop handoff: at the end command the synth does not wait for the file. It switches
+ * to `cache` (the bytes at the loop point) and keeps rendering, while the reader
+ * seeks and refills the ring starting at loopOffset + cacheLen. Once the cache is
+ * used up the synth continues from the ring seamlessly.
+ */
 #pragma once
 #include <stdint.h>
 #include "config.h"
 
-// Byte ring between the file reader (loop task, core 1) and the synth (core 0).
-// Single producer / single consumer: the reader owns head, the synth owns tail.
-//
-// Loop handoff: at the end command the synth does not wait for the file. It switches
-// to `cache` (the bytes at the loop point) and keeps rendering, while the reader
-// seeks and refills the ring starting at loopOffset + cacheLen. Once the cache is
-// used up the synth continues from the ring seamlessly.
 struct Ring {
   static constexpr uint32_t Mask = cfg::RingSize - 1;
 

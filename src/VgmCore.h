@@ -1,3 +1,20 @@
+/*
+ * FILE: VgmCore.h
+ * PURPOSE: Public interface and internal state for the VGM playback engine.
+ *
+ * VgmHeader carries the file's playback offsets and chip clocks. VgmCore
+ * initializes the sound emulators, interprets VGM commands, renders blocks
+ * of stereo PCM, and exposes playback status/sample-rate information.
+ *
+ * The engine reads bytes through a shared Ring and uses deferred FM/PSG
+ * rendering around register-write timestamps. Implementation details such as
+ * command parsing, PCM streaming, loop/end handling, and mixing live in
+ * VgmCore.cpp.
+ *
+ * This header also includes the emulator and ring interfaces required by the
+ * implementation; keep public declarations and private state in sync with the
+ * corresponding .cpp file.
+ */
 #pragma once
 #include <stdint.h>
 #include "Ring.h"
@@ -10,8 +27,6 @@ struct VgmHeader {
   uint32_t loopOffset;
   uint32_t ymClock;
   uint32_t psgClock;
-  uint32_t totalSamples;   // VGM header total playback samples
-  uint32_t loopSamples;    // VGM header loop segment samples
 };
 
 // VGM command interpreter and mixer for YM2612 (GENS core) + SN76489.
@@ -27,22 +42,6 @@ public:
 
   void start(const VgmHeader& h, uint8_t loopRepeats);
   void renderBlock(int16_t* out, uint32_t n);
-
-  // Read-only chip activity data for an OLED visualizer.
-  struct VisualizerSnapshot {
-    YM2612_EnvelopeStatus ym[6];
-    uint8_t psgVolume[4];       // 0..15 attenuation; 15 means muted
-    uint16_t psgPeriod[3];      // tone period registers
-    uint8_t psgNoiseControl;    // SN76489 register 6
-    bool psgAudible[4];         // volume register is not muted
-    bool ymAvailable;
-    bool psgAvailable;
-    uint64_t positionSamples;
-    uint64_t durationSamples;
-    float positionSeconds;
-    float durationSeconds;
-  };
-  void getVisualizerSnapshot(VisualizerSnapshot& snapshot) const;
 
   uint32_t sampleRate() const { return sr_; }
   bool finished() const { return finished_; }
@@ -73,8 +72,6 @@ private:
   bool finished_ = false;
   uint8_t loopsLeft_ = 0;
   uint32_t sr_ = 44100;
-  uint64_t renderedSamples_ = 0;
-  uint64_t durationSamples_ = 0;
   uint32_t outWait_ = 0;  // output samples left before the next command is due
   uint32_t acc_ = 0;      // wait-conversion remainder; always 0 while sr_ == 44100
 

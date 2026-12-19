@@ -1,3 +1,21 @@
+/*
+ * FILE: VgmCore.cpp
+ * PURPOSE: VGM command execution, chip-state updates, synthesis and mixing.
+ *
+ * Parses the VGM stream from Ring, schedules waits in VGM sample time, sends
+ * register writes to the GENS YM2612 emulator and the local SN76489 emulator,
+ * handles PCM data blocks/stream commands, and mixes chip output into stereo
+ * samples for the I2S pipeline.
+ *
+ * Rendering is block-based and lazy: FM/PSG output is flushed only up to the
+ * sample position where a command changes chip state. This avoids rendering
+ * unchanged chip state sample-by-sample. The YM DAC stream is captured and
+ * mixed separately because its value may change every sample.
+ *
+ * Keep command operand lengths and buffering assumptions aligned with parse(),
+ * Ring availability, and the VGM command specification. cfg::Batch is checked
+ * against the YM2612 emulator's scratch-buffer limit at compile time.
+ */
 #include "VgmCore.h"
 #include <stdlib.h>
 #include "esp_timer.h"
@@ -35,8 +53,6 @@ void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
   hasYm_ = h.ymClock != 0;
   hasPsg_ = h.psgClock != 0;
   loopsLeft_ = loopRepeats;
-  renderedSamples_ = 0;
-  durationSamples_ = h.totalSamples + (uint64_t)h.loopSamples * loopRepeats;
   finished_ = false;
   outWait_ = 0;
   acc_ = 0;
@@ -109,7 +125,6 @@ void VgmCore::renderBlock(int16_t* out, uint32_t n) {
     i += run;
   }
   pos_ = n;
-  renderedSamples_ += n;
   flushFm(n);
   flushPsg(n);
 
@@ -419,26 +434,4 @@ uint32_t VgmCore::operandLen(uint8_t c) {
       return 1;
   }
   return 0;
-}
-
-
-void VgmCore::getVisualizerSnapshot(VisualizerSnapshot& snapshot) const {
-  snapshot.ymAvailable = hasYm_;
-  snapshot.psgAvailable = hasPsg_;
-  snapshot.positionSamples = renderedSamples_;
-  snapshot.durationSamples = durationSamples_;
-  snapshot.positionSeconds = (float)renderedSamples_ / (float)sr_;
-  snapshot.durationSeconds = (float)durationSamples_ / (float)sr_;
-  for (int channel = 0; channel < 6; ++channel) {
-    if (hasYm_) YM2612_GetEnvelopeStatus(channel, &snapshot.ym[channel]);
-    else snapshot.ym[channel] = {0, 0, 0, 0};
-  }
-  for (int channel = 0; channel < 4; ++channel) {
-    snapshot.psgVolume[channel] = psg_.getRegister(channel * 2 + 1) & 0x0F;
-    snapshot.psgAudible[channel] = hasPsg_ && psg_.isChannelAudible(channel);
-  }
-  for (int channel = 0; channel < 3; ++channel) {
-    snapshot.psgPeriod[channel] = psg_.getRegister(channel * 2) & 0x03FF;
-  }
-  snapshot.psgNoiseControl = psg_.getRegister(6) & 0x07;
 }

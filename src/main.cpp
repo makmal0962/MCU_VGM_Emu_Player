@@ -1,3 +1,20 @@
+/*
+ * FILE: main.cpp
+ * PURPOSE: Firmware entry point and playback orchestration.
+ *
+ * The Arduino loop/task on core 1 owns LittleFS, playlist scanning, VGM file
+ * reads, ring-buffer filling, and loop-point re-seeking. The synth task on
+ * core 0 consumes VGM bytes, runs VgmCore, mixes/render audio, and writes I2S.
+ *
+ * Track flow: Idle -> Ready -> Playing -> Done. A small RAM loop cache lets
+ * playback continue while the file-reading side seeks and refills the ring.
+ * This file also configures I2S, handles track navigation/state, reports
+ * metadata and heap diagnostics, and pulses the onboard LED during file reads.
+ *
+ * Keep file access on the reader side; do not make the audio task block on
+ * LittleFS or serial/UI work. Shared playback state and ring handoff must stay
+ * consistent with the single-producer/single-consumer design in Ring.h.
+ */
 #include <Arduino.h>
 #include <LittleFS.h>
 #include <driver/i2s.h>
@@ -99,8 +116,6 @@ bool readHeader(File& f, VgmHeader& h) {
   };
   uint32_t ver = u32(0x08);
   h.psgClock = u32(0x0C) & 0x3FFFFFFF;
-  h.totalSamples = u32(0x18);
-  h.loopSamples = u32(0x20);
   h.ymClock = ver >= 0x110 ? (u32(0x2C) & 0x3FFFFFFF) : 0;
   uint32_t loop = u32(0x1C);
   h.loopOffset = loop ? 0x1C + loop : 0;

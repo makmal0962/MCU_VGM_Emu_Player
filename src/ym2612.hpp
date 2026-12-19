@@ -20,6 +20,16 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.           *
  ***************************************************************************/
 
+/*
+ * PROJECT INTEGRATION NOTE:
+ * This is the upstream GENS YM2612 emulator source/header used by
+ * the ESP32 VGM player. The implementation models YM2612 FM/DAC
+ * behavior; VgmCore initializes it and submits register writes,
+ * then retrieves rendered samples for mixing. Keep upstream
+ * copyright and GPL terms above intact when modifying/distributing.
+ */
+
+
 #ifndef GENS_YM2612_HPP
 #define GENS_YM2612_HPP
 
@@ -154,16 +164,6 @@ void YM2612_Timers_Update(int length);              // advance timers only
 void YM2612_GetDac(int *left, int *right);          // current channel 6 DAC level, 0 if DAC off
 void YM2612_Special_Update(void);
 int YM2612_Get_Reg(int regID);
-
-// Lightweight envelope-phase snapshot for visualizers. Each bit represents one
-// operator (bit 0..3). A channel can have operators in different phases.
-struct YM2612_EnvelopeStatus {
-  uint8_t attackMask;
-  uint8_t decayMask;
-  uint8_t sustainMask;
-  uint8_t releaseMask;
-};
-void YM2612_GetEnvelopeStatus(int channel, YM2612_EnvelopeStatus* status);
 
 /* Savestate functionality. */
 int YM2612_Save(unsigned char SAVE[0x200]);

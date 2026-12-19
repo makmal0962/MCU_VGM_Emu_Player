@@ -76,6 +76,11 @@ private:
   uint32_t pcmStreamFreq_ = 0;
   uint32_t pcmStreamRateAcc_ = 0;
   uint32_t pcmStreamEnd_ = 0;
+  uint32_t pcmStreamStart_ = 0;
+  uint32_t pcmStreamWritesLeft_ = 0;
+  uint32_t pcmStreamLoopLength_ = 0;
+  bool pcmStreamReverse_ = false;
+  bool pcmStreamLoop_ = false;
   uint8_t* blkDst_ = nullptr;
   uint32_t blkRemain_ = 0;
 

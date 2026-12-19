@@ -5,6 +5,7 @@
 
 #include "Ring.h"
 #include "VgmCore.h"
+#include "VgmMetadata.h"
 #include "config.h"
 
 // Two tasks share the Ring:
@@ -15,6 +16,16 @@
 namespace {
 
 enum State : uint8_t { Idle, Ready, Playing, Done };
+
+const char* stateName(State s) {
+  switch (s) {
+    case Idle:    return "Idle";
+    case Ready:   return "Ready";
+    case Playing: return "Playing";
+    case Done:    return "Done";
+    default:      return "Unknown";
+  }
+}
 
 constexpr i2s_port_t Port = I2S_NUM_0;
 
@@ -30,9 +41,40 @@ uint16_t trackCount;
 uint16_t current;
 int8_t dir = 1;
 File file;
+
 // Bytes at the loop point, read once per track; lets the synth cross the loop seamlessly.
 uint8_t loopCache[cfg::LoopCacheSize];
 uint32_t loopCacheLen = 0;
+
+constexpr uint32_t FileReadLedBytes = 1024;
+constexpr uint32_t FileReadLedPulseMs = 10;
+
+uint32_t fileReadByteCount = 0;
+bool fileReadLedActive = false;
+uint32_t fileReadLedOffAt = 0;
+
+void pulseFileReadLed() {
+  digitalWrite(2, HIGH);
+  fileReadLedActive = true;
+  fileReadLedOffAt = millis() + FileReadLedPulseMs;
+}
+
+void updateFileReadLed() {
+  if (fileReadLedActive &&
+      (int32_t)(millis() - fileReadLedOffAt) >= 0) {
+    digitalWrite(2, LOW);
+    fileReadLedActive = false;
+  }
+}
+
+void onFileReadProgress(uint32_t bytesRead) {
+  fileReadByteCount += bytesRead;
+
+  while (fileReadByteCount >= FileReadLedBytes) {
+    fileReadByteCount -= FileReadLedBytes;
+    pulseFileReadLed();
+  }
+}
 
 bool isVgm(const char* n) {
   size_t len = strlen(n);
@@ -76,6 +118,8 @@ bool fill(uint32_t target) {
     else {
       ring.commit(got);
       any = true;
+
+      onFileReadProgress(got);
     }
   }
   return any;
@@ -85,7 +129,6 @@ bool fill(uint32_t target) {
 // seek time (~60 ms) is hidden; the ring restarts right after the cached bytes.
 bool pump() {
   if (ring.seekReq) {
-    digitalWrite(2, 1);
     ring.head = 0;
     ring.tail = 0;
     ring.eof = false;
@@ -94,7 +137,6 @@ bool pump() {
     __sync_synchronize();
     ring.seekReq = false;
     ring.ringValid = true;
-    digitalWrite(2, 0);
     return true;
   }
   return fill(cfg::RingSize);
@@ -106,6 +148,7 @@ void advance() {
 }
 
 void startTrack() {
+  Serial.printf("[STATE] %s -> START_TRACK index=%u count=%u\n", stateName(state), current, trackCount);
   if (!trackCount) {
     delay(500);
     return;
@@ -113,6 +156,7 @@ void startTrack() {
   char path[cfg::NameLen + 2];
   snprintf(path, sizeof path, "/%s", names[current]);
   file = LittleFS.open(path, "r");
+  Serial.printf("[FILE] open=%s ok=%u size=%lu cursor=%lu\n", path, file ? 1U : 0U, file ? (unsigned long)file.size() : 0UL, file ? (unsigned long)file.position() : 0UL);
   VgmHeader h;
   if (!file || !readHeader(file, h)) {
     Serial.printf("skip %s\n", names[current]);
@@ -130,12 +174,27 @@ void startTrack() {
     file.seek(h.dataOffset);
   }
   ring.setCache(loopCache, loopCacheLen);
-  fill(8192);  // prime before Ready so playback does not start on an empty ring
-  Serial.printf("[%u/%u] %s  ym=%lu psg=%lu\n", current + 1, trackCount, names[current],
+  Serial.printf("[VGM] dataOffset=0x%lx loopOffset=0x%lx size=%lu cursor=%lu\n",
+                (unsigned long)h.dataOffset, (unsigned long)h.loopOffset,
+                (unsigned long)file.size(), (unsigned long)file.position());
+  bool primed = fill(8192);
+  Serial.printf("[RING] primed=%u used=%lu eof=%u fileCursor=%lu\n",
+                primed ? 1U : 0U, (unsigned long)ring.used(), ring.eof ? 1U : 0U,
+                (unsigned long)file.position());
+  uint32_t cursorBeforeMeta = file.position();
+  Serial.printf("[META] start cursor=%lu\n", (unsigned long)cursorBeforeMeta);
+  VgmMetadata metadata;
+  if (readVgmMetadata(file, metadata)) printVgmMetadata(names[current], metadata);
+  else Serial.printf("  File: %s (no GD3 metadata)\n", names[current]);
+  Serial.printf("[META] end cursor=%lu expected=%lu ringUsed=%lu eof=%u\n",
+                (unsigned long)file.position(), (unsigned long)cursorBeforeMeta,
+                (unsigned long)ring.used(), ring.eof ? 1U : 0U);
+  Serial.printf("[%u/%u] ym=%lu psg=%lu\n", current + 1, trackCount,
                 (unsigned long)h.ymClock, (unsigned long)h.psgClock);
   pendingHdr = h;
   stopReq = false;
   __sync_synchronize();
+  Serial.printf("[STATE] -> READY track=%s\n", names[current]);
   state = Ready;
 }
 
@@ -179,9 +238,12 @@ void synthTask(void*) {
   for (;;) {
     switch (state) {
       case Ready:
+        Serial.printf("[SYNTH] READY start; ringAvail=%lu ended=%u\n",
+                      (unsigned long)ring.avail(), ring.ended() ? 1U : 0U);
         core.start(pendingHdr, cfg::LoopRepeats);
         i2s_set_sample_rates(Port, core.sampleRate());
         // tailLeft = core.sampleRate() / 2;  // keep rendering ~0.5 s after the end for release tails
+        Serial.printf("[STATE] READY -> PLAYING rate=%lu\n", (unsigned long)core.sampleRate());
         state = Playing;
         break;
         case Playing: {
@@ -207,7 +269,10 @@ void synthTask(void*) {
           if (core.finished())
             tailLeft = tailLeft > cfg::Batch ? tailLeft - cfg::Batch : 0;
           if (stopReq || (core.finished() && !tailLeft)) {
+            Serial.printf("[SYNTH] exit stopReq=%u finished=%u tail=%lu\n",
+                          stopReq ? 1U : 0U, core.finished() ? 1U : 0U, (unsigned long)tailLeft);
             stopReq = false;
+            Serial.println("[STATE] PLAYING -> DONE");
             state = Done;
           }
           // Give IDLE0 an opportunity to run periodically.
@@ -242,6 +307,17 @@ void setup() {
 }
 
 void loop() {
+  static uint32_t lastStatus = 0;
+  if (state == Playing && millis() - lastStatus >= 2000) {
+    lastStatus = millis();
+    Serial.printf("[PLAYBACK] state=%s ringUsed=%lu avail=%lu eof=%u seekReq=%u fileCursor=%lu size=%lu\n",
+                  stateName(state), (unsigned long)ring.used(), (unsigned long)ring.avail(),
+                  ring.eof ? 1U : 0U, ring.seekReq ? 1U : 0U,
+                  (unsigned long)file.position(), (unsigned long)file.size());
+  }
+
+  updateFileReadLed();
+
   switch (state) {
     case Idle:
       startTrack();
@@ -252,8 +328,10 @@ void loop() {
       if (!pump()) delay(2);
       break;
     case Done:
+      Serial.printf("[STATE] DONE -> CLOSE %s\n", names[current]);
       file.close();
       advance();
+      Serial.printf("[STATE] -> IDLE nextIndex=%u\n", current);
       state = Idle;
       break;
   }

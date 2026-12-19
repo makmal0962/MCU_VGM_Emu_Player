@@ -28,6 +28,9 @@ void VgmCore::allocPcm() {
 }
 
 void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
+  Serial.printf("[CORE] start data=0x%lx loop=0x%lx ym=%lu psg=%lu repeats=%u\n",
+                (unsigned long)h.dataOffset, (unsigned long)h.loopOffset,
+                (unsigned long)h.ymClock, (unsigned long)h.psgClock, loopRepeats);
   hdr_ = h;
   hasYm_ = h.ymClock != 0;
   hasPsg_ = h.psgClock != 0;
@@ -133,6 +136,9 @@ void VgmCore::parse() {
     uint32_t n = ring_.avail();
     if (n < MinBytes && !ring_.ended()) return;
     if (n == 0) {
+      Serial.printf("[CORE][EOF] ring empty ended=%u blockRemain=%lu wait=%lu\n",
+                    ring_.ended() ? 1U : 0U, (unsigned long)blkRemain_,
+                    (unsigned long)outWait_);
       finished_ = true;
       return;
     }
@@ -140,14 +146,15 @@ void VgmCore::parse() {
   }
 }
 
+// VGM commands
 void VgmCore::exec(uint8_t c) {
   switch (c) {
-    case 0x50:
+    case 0x50: // PSG write
       flushPsg(pos_);
       psg_.write(ring_.pop());
       return;
-    case 0x52:
-    case 0x53: {
+    case 0x52: // YM2612 port 0 write
+    case 0x53: { // YM2612 port 1 write
       uint8_t a = ring_.pop();
       uint8_t d = ring_.pop();
       if (!hasYm_) return;
@@ -162,25 +169,25 @@ void VgmCore::exec(uint8_t c) {
       }
       return;
     }
-    case 0x61: {
+    case 0x61: { // wait n samples
       uint32_t n = ring_.pop();
       n |= (uint32_t)ring_.pop() << 8;
       addWait(n);
       return;
     }
-    case 0x62:
+    case 0x62: // wait 735 samples (60th of a second)
       addWait(735);
       return;
-    case 0x63:
+    case 0x63: // wait 882 samples (50th of a second)
       addWait(882);
       return;
-    case 0x66:
+    case 0x66: // end of sound data
       onEnd();
       return;
-    case 0x67:
+    case 0x67: // data block
       beginBlock();
       return;
-    case 0xE0:
+    case 0xE0: // set PCM bank size
       pcmPos_ = pop4();
       return;
     case 0x90: { // Setup PCM stream: id, chip, port, register/command
@@ -362,18 +369,23 @@ bool VgmCore::drainBlock() {
 
 // End command: loop back via Ring (cache first, file refill in background) or finish.
 void VgmCore::onEnd() {
+  Serial.printf("[CORE] command 0x66 end; loop=0x%lx repeatsLeft=%u\n",
+                (unsigned long)hdr_.loopOffset, loopsLeft_);
   if (hdr_.loopOffset && loopsLeft_) {
     loopsLeft_--;
     ring_.loop(hdr_.loopOffset);
   } else {
+    Serial.println("[CORE] playback finished by 0x66");
     finished_ = true;
   }
 }
 
+// Skip n bytes from the ring. The caller must ensure enough bytes are available.
 void VgmCore::skip(uint32_t n) {
   while (n--) ring_.pop();
 }
 
+// Pop a 32-bit little-endian value from the ring. The caller must ensure enough bytes are available.
 uint32_t VgmCore::pop4() {
   uint32_t v = ring_.pop();
   v |= (uint32_t)ring_.pop() << 8;
@@ -382,6 +394,7 @@ uint32_t VgmCore::pop4() {
   return v;
 }
 
+// Return the number of bytes of operands for a command, or 0 if unknown.
 uint32_t VgmCore::operandLen(uint8_t c) {
   if (c >= 0x30 && c <= 0x3F) return 1;
   if (c >= 0x40 && c <= 0x4E) return 2;

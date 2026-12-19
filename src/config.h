@@ -19,16 +19,25 @@ constexpr int PinBck = PIN_I2S_BCK;
 constexpr int PinWs = PIN_I2S_WS;
 constexpr int PinDout = PIN_I2S_DOUT;
 
+// I2S DMA queue: 8 x 256 frames = ~46 ms of audio at 44.1 kHz.
 constexpr int DmaBuffers = 8;
 constexpr int DmaFrames = 256;
-constexpr uint32_t Batch = 512; // number of samples to render per i2s_write call
+// Samples rendered per i2s_write call. Must stay <= MAX_UPDATE_LENGTH (ym2612.hpp);
+// YM2612_Update has no bounds check on its LFO scratch buffers.
+constexpr uint32_t Batch = 512;
 
+// VGM byte stream buffer between the file reader and the synth. Power of two (index masking).
 constexpr uint32_t RingSize = 16384;
-constexpr uint32_t LoopCacheSize = 8192; // loop-head audio/data runway while LittleFS seeks
+// First bytes at the loop point, kept in RAM. The synth plays from it while the file
+// reader seeks and refills the ring, so it must outlast the seek (~60 ms measured).
+constexpr uint32_t LoopCacheSize = 8192;
+// Upper bound for the YM2612 DAC PCM bank (0x67 data block); halved until malloc succeeds.
 constexpr uint32_t PcmBankMax = 131072;
 
+// Mix gains, Q8 fixed point (256 = 1.0).
 constexpr int32_t YmGainQ8 = 230;
 constexpr int32_t PsgGainQ8 = 256;
+// Extra passes through the loop section before the track ends.
 constexpr uint8_t LoopRepeats = 2;
 
 constexpr uint16_t MaxTracks = 128;

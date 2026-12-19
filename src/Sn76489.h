@@ -1,89 +1,180 @@
 #pragma once
 #include <stdint.h>
 
+// Minimal SN76489: 3 square channels + LFSR noise.
+// The chip runs at clock/16; sample() averages every chip tick that falls inside one
+// output sample (box filter) to limit aliasing.
+
 class Sn76489 {
 public:
-  void start(uint32_t clock, uint32_t sampleRate) {
-    step_ = (uint32_t)(((uint64_t)(clock / 16) << 16) / sampleRate);
-    acc_ = 0;
-    last_ = 0;
-    latch_ = 0;
-    lfsr_ = 0x8000;
-    for (int i = 0; i < 4; i++) {
-      reg_[i * 2] = 1;
-      reg_[i * 2 + 1] = 0x0F;
-      cnt_[i] = 0;
-      pos_[i] = 1;
-    }
-    reg_[6] = 0;
-  }
+    void start(uint32_t chipClockHz, uint32_t outputSampleRateHz) {
+        internalClocksPerSampleQ16 =
+            (uint32_t)(((uint64_t)(chipClockHz / 16) << 16)
+            / outputSampleRateHz);
 
-  void write(uint8_t v) {
-    if (v & 0x80) {
-      latch_ = (v >> 4) & 7;
-      reg_[latch_] = (reg_[latch_] & 0x3F0) | (v & 0x0F);
-    } else if (!(latch_ & 1) && latch_ < 5) {
-      reg_[latch_] = (reg_[latch_] & 0x00F) | ((v & 0x3F) << 4);
-    } else {
-      reg_[latch_] = v & 0x0F;
-    }
-    if (latch_ == 6) lfsr_ = 0x8000;
-  }
+        clockFractionAccumulator = 0;
+        lastOutputSample = 0;
+        latchedRegisterIndex = 0;
+        noiseShiftRegister = 0x8000;
 
-  int32_t sample() {
-    acc_ += step_;
-    uint32_t n = acc_ >> 16;
-    acc_ &= 0xFFFF;
-    if (!n) return last_;
-    int32_t sum = 0;
-    for (uint32_t k = 0; k < n; k++) {
-      tick();
-      sum += mix();
+        for (int channelIndex = 0; channelIndex < 4; channelIndex++) {
+            psgRegisters[channelIndex * 2] = 1;
+            psgRegisters[channelIndex * 2 + 1] = 0x0F;
+
+            channelClockCounters[channelIndex] = 0;
+            channelOutputStates[channelIndex] = 1;
+        }
+
+        psgRegisters[6] = 0;
     }
-    last_ = sum / (int32_t)n;
-    return last_;
-  }
+
+    void write(uint8_t registerData) {
+        if (registerData & 0x80) {
+            latchedRegisterIndex = (registerData >> 4) & 7;
+
+            psgRegisters[latchedRegisterIndex] =
+                (psgRegisters[latchedRegisterIndex] & 0x3F0)
+                | (registerData & 0x0F);
+
+        } else if (!(latchedRegisterIndex & 1)
+                   && latchedRegisterIndex < 5) {
+
+            psgRegisters[latchedRegisterIndex] =
+                (psgRegisters[latchedRegisterIndex] & 0x00F)
+                | ((registerData & 0x3F) << 4);
+
+        } else {
+            psgRegisters[latchedRegisterIndex] =
+                registerData & 0x0F;
+        }
+
+        if (latchedRegisterIndex == 6) {
+            noiseShiftRegister = 0x8000;
+        }
+    }
+
+    int32_t sample() {
+        clockFractionAccumulator += internalClocksPerSampleQ16;
+
+        uint32_t internalClockTicks =
+            clockFractionAccumulator >> 16;
+
+        clockFractionAccumulator &= 0xFFFF;
+
+        if (!internalClockTicks) {
+            return lastOutputSample;
+        }
+
+        int32_t accumulatedAmplitude = 0;
+
+        for (uint32_t tickIndex = 0;
+             tickIndex < internalClockTicks;
+             tickIndex++) {
+
+            tick();
+
+            accumulatedAmplitude += mix();
+        }
+
+        lastOutputSample =
+            accumulatedAmplitude / (int32_t)internalClockTicks;
+
+        return lastOutputSample;
+    }
 
 private:
-  static const int16_t Vol[16];
-  static constexpr uint16_t StuckBelow = 6;
+    static const int16_t Vol[16];
+    // Tone periods below this are ultrasonic; hold the output high instead of aliasing.
+    static constexpr uint16_t StuckBelow = 6;
 
-  void tick() {
-    for (int i = 0; i < 3; i++) {
-      if (--cnt_[i] <= 0) {
-        cnt_[i] = reg_[i * 2] ? reg_[i * 2] : 1;
-        pos_[i] ^= 1;
-      }
-    }
-    uint8_t nf = reg_[6] & 3;
-    int32_t reload = nf == 3 ? reg_[4] : (0x10 << nf);
-    if (--cnt_[3] <= 0) {
-      cnt_[3] = reload ? reload : 1;
-      pos_[3] ^= 1;
-      if (pos_[3]) {
-        uint16_t fb = (reg_[6] & 4) ? ((lfsr_ ^ (lfsr_ >> 3)) & 1) : (lfsr_ & 1);
-        lfsr_ = (lfsr_ >> 1) | (fb << 15);
-      }
-    }
-  }
+    void tick() {
+        for (int channelIndex = 0;
+             channelIndex < 3;
+             channelIndex++) {
 
-  int32_t mix() const {
-    int32_t s = 0;
-    for (int i = 0; i < 3; i++) {
-      int32_t v = Vol[reg_[i * 2 + 1]];
-      bool hi = reg_[i * 2] < StuckBelow ? true : pos_[i];
-      s += hi ? v : -v;
-    }
-    int32_t n = Vol[reg_[7]];
-    s += (lfsr_ & 1) ? n : -n;
-    return s;
-  }
+            if (--channelClockCounters[channelIndex] <= 0) {
 
-  uint16_t reg_[8];
-  uint8_t latch_;
-  int32_t cnt_[4];
-  uint8_t pos_[4];
-  uint16_t lfsr_;
-  uint32_t step_, acc_;
-  int32_t last_;
+                channelClockCounters[channelIndex] =
+                    psgRegisters[channelIndex * 2]
+                    ? psgRegisters[channelIndex * 2]
+                    : 1;
+
+                channelOutputStates[channelIndex] ^= 1;
+            }
+        }
+
+        uint8_t noiseFrequencyMode = psgRegisters[6] & 3;
+
+        int32_t noiseCounterReloadValue =
+            noiseFrequencyMode == 3
+            ? psgRegisters[4]
+            : (0x10 << noiseFrequencyMode);
+
+        if (--channelClockCounters[3] <= 0) {
+
+            channelClockCounters[3] =
+                noiseCounterReloadValue
+                ? noiseCounterReloadValue
+                : 1;
+
+            channelOutputStates[3] ^= 1;
+
+            if (channelOutputStates[3]) {
+
+                uint16_t noiseFeedbackBit =
+                    (psgRegisters[6] & 4)
+                    ? ((noiseShiftRegister
+                        ^ (noiseShiftRegister >> 3)) & 1)
+                    : (noiseShiftRegister & 1);
+
+                noiseShiftRegister =
+                    (noiseShiftRegister >> 1)
+                    | (noiseFeedbackBit << 15);
+            }
+        }
+    }
+
+    int32_t mix() const {
+        int32_t mixedOutputAmplitude = 0;
+
+        for (int channelIndex = 0;
+             channelIndex < 3;
+             channelIndex++) {
+
+            int32_t channelAmplitude =
+                Vol[psgRegisters[channelIndex * 2 + 1]];
+
+            bool toneOutputIsHigh =
+                psgRegisters[channelIndex * 2] < StuckBelow
+                ? true
+                : channelOutputStates[channelIndex];
+
+            mixedOutputAmplitude +=
+                toneOutputIsHigh
+                ? channelAmplitude
+                : -channelAmplitude;
+        }
+
+        int32_t noiseAmplitude = Vol[psgRegisters[7]];
+
+        mixedOutputAmplitude +=
+            (noiseShiftRegister & 1)
+            ? noiseAmplitude
+            : -noiseAmplitude;
+
+        return mixedOutputAmplitude;
+    }
+
+    uint16_t psgRegisters[8];
+    uint8_t latchedRegisterIndex;
+
+    int32_t channelClockCounters[4];
+    uint8_t channelOutputStates[4];
+
+    uint16_t noiseShiftRegister;
+
+    uint32_t internalClocksPerSampleQ16;
+    uint32_t clockFractionAccumulator;
+
+    int32_t lastOutputSample;
 };

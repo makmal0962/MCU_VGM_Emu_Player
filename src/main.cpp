@@ -7,6 +7,11 @@
 #include "VgmCore.h"
 #include "config.h"
 
+// Two tasks share the Ring:
+//  - loop() on core 1 owns the LittleFS file: scans tracks, reads data into the ring,
+//    and services loop re-seeks (pump).
+//  - synthTask on core 0 (priority 5) interprets VGM, renders audio and feeds I2S.
+// Track lifecycle: Idle -> Ready (header parsed, ring primed) -> Playing -> Done.
 namespace {
 
 enum State : uint8_t { Idle, Ready, Playing, Done };
@@ -25,6 +30,7 @@ uint16_t trackCount;
 uint16_t current;
 int8_t dir = 1;
 File file;
+// Bytes at the loop point, read once per track; lets the synth cross the loop seamlessly.
 uint8_t loopCache[cfg::LoopCacheSize];
 uint32_t loopCacheLen = 0;
 
@@ -75,26 +81,19 @@ bool fill(uint32_t target) {
   return any;
 }
 
+// Reader side of the loop handoff. The synth already plays from loopCache, so the
+// seek time (~60 ms) is hidden; the ring restarts right after the cached bytes.
 bool pump() {
   if (ring.seekReq) {
     digitalWrite(2, 1);
-    // int64_t t0 = esp_timer_get_time();
     ring.head = 0;
     ring.tail = 0;
     ring.eof = false;
-
-    // Feed cached loop-head bytes first so the synth can keep rendering
-    // while LittleFS performs the slower seek and refills the ring.
-    if (loopCacheLen) {
-      memcpy(ring.writePtr(), loopCache, loopCacheLen);
-      ring.commit(loopCacheLen);
-    }
     file.seek(ring.seekTo + loopCacheLen);
     fill(cfg::RingSize);
     __sync_synchronize();
     ring.seekReq = false;
-    // int64_t t1 = esp_timer_get_time();
-    // Serial.printf("[perf] Seek time=%u\n", (unsigned)(t1 - t0));
+    ring.ringValid = true;
     digitalWrite(2, 0);
     return true;
   }
@@ -130,7 +129,8 @@ void startTrack() {
   } else {
     file.seek(h.dataOffset);
   }
-  fill(8192);
+  ring.setCache(loopCache, loopCacheLen);
+  fill(8192);  // prime before Ready so playback does not start on an empty ring
   Serial.printf("[%u/%u] %s  ym=%lu psg=%lu\n", current + 1, trackCount, names[current],
                 (unsigned long)h.ymClock, (unsigned long)h.psgClock);
   pendingHdr = h;
@@ -181,7 +181,7 @@ void synthTask(void*) {
       case Ready:
         core.start(pendingHdr, cfg::LoopRepeats);
         i2s_set_sample_rates(Port, core.sampleRate());
-        tailLeft = core.sampleRate() / 2;
+        // tailLeft = core.sampleRate() / 2;  // keep rendering ~0.5 s after the end for release tails
         state = Playing;
         break;
         case Playing: {

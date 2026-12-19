@@ -12,6 +12,13 @@ struct VgmHeader {
   uint32_t psgClock;
 };
 
+// VGM command interpreter and mixer for YM2612 (GENS core) + SN76489.
+//
+// Rendering is lazy. renderBlock() walks the command stream for one block of samples
+// and renders FM/PSG only up to the sample where a register write lands (flushFm /
+// flushPsg), so quiet stretches become one large render call instead of per-sample work.
+// The YM2612 DAC (0x2A, 0x8n) changes every sample but does not touch FM state, so it is
+// captured per sample into dacL_/dacR_ and mixed afterwards instead of forcing a flush.
 class VgmCore {
 public:
   explicit VgmCore(Ring& ring);
@@ -21,7 +28,7 @@ public:
 
   uint32_t sampleRate() const { return sr_; }
   bool finished() const { return finished_; }
-  uint64_t ymUs = 0;
+  uint64_t ymUs = 0;  // accumulated YM render time, for profiling
 
 private:
 
@@ -35,6 +42,8 @@ private:
   void onEnd();
   void skip(uint32_t n);
   uint32_t pop4();
+  uint8_t popStreamByte();
+  void tickPcmStream();
   static uint32_t operandLen(uint8_t cmd);
 
   Ring& ring_;
@@ -46,17 +55,32 @@ private:
   bool finished_ = false;
   uint8_t loopsLeft_ = 0;
   uint32_t sr_ = 44100;
-  uint32_t outWait_ = 0;
-  uint32_t acc_ = 0;
+  uint32_t outWait_ = 0;  // output samples left before the next command is due
+  uint32_t acc_ = 0;      // wait-conversion remainder; always 0 while sr_ == 44100
 
   void allocPcm();
   uint8_t* pcm_ = nullptr;
   uint32_t pcmCap_ = 0;
   uint32_t pcmSize_ = 0;
   uint32_t pcmPos_ = 0;
+
+  // VGM 1.70 PCM stream commands (single YM2612 DAC stream for now).
+  bool pcmStreamConfigured_ = false;
+  bool pcmStreamPlaying_ = false;
+  uint8_t pcmStreamChip_ = 0x02; // YM2612
+  uint8_t pcmStreamPort_ = 0;
+  uint8_t pcmStreamCommand_ = 0x2A; // DAC data
+  uint8_t pcmStreamBank_ = 0;
+  uint8_t pcmStreamStep_ = 1;
+  uint8_t pcmStreamBase_ = 0;
+  uint32_t pcmStreamFreq_ = 0;
+  uint32_t pcmStreamRateAcc_ = 0;
+  uint32_t pcmStreamEnd_ = 0;
   uint8_t* blkDst_ = nullptr;
   uint32_t blkRemain_ = 0;
 
+  // Per-block state: pos_ is the sample index commands currently apply to;
+  // fmLen_/psgLen_ are how many samples of the block are already rendered.
   uint32_t pos_ = 0;
   uint32_t fmLen_ = 0;
   uint32_t psgLen_ = 0;
@@ -66,5 +90,5 @@ private:
   int16_t dacR_[cfg::Batch];
   int16_t psgBuf_[cfg::Batch];
 
-  uint32_t ymInitClock_ = 0;
+  uint32_t ymInitClock_ = 0;  // clock the YM tables were built for; skips re-init per track
 };

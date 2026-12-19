@@ -32,9 +32,24 @@
  *                                                         *
  ***********************************************************/
 
-#include "ym2612.hpp"
-// #include "ym2612_tl_table.h"
+/*
+ * LOCAL MODIFICATIONS (ESP32 VGM player, 2026) -- GPL v2: changes relative to upstream Gens
+ *
+ *  1. ENV_HBITS 12 -> 10. Envelope resolution drops to 1024 steps (~0.094 dB each).
+ *     TL_TAB 96 KB -> 24 KB, ENV_TAB 32 KB -> 8 KB, DECAY_TO_ATTACK 16 KB -> 4 KB.
+ *  2. TL_TAB / ENV_TAB are heap-allocated once (not on every YM2612_Init). Allocation
+ *     failure returns -1 instead of crashing in memset.
+ *  3. in0..in3 / en0..en3 moved from file-scope statics to locals of each T_Update_Chan*
+ *     template, so the compiler can keep them in registers.
+ *  4. IRAM_ATTR on all four T_Update_Chan* variants. With interpolation enabled and a
+ *     44.1 kHz output rate, YM2612_Update uses the *_Int variants (algo_type 16/24); the
+ *     plain variants are then unused and can drop IRAM_ATTR if IRAM runs short.
+ *  5. YM2612_DacAndTimers_Update split into YM2612_Timers_Update + YM2612_GetDac, so the
+ *     caller can mix the DAC per sample while FM is rendered lazily.
+ *  6. MAX_UPDATE_LENGTH 4096 -> 1024 (ym2612.hpp); SIN_TAB is const.
+ */
 
+#include "ym2612.hpp"
 // C includes.
 #include <stdio.h>
 #include <stdint.h>
@@ -1366,7 +1381,7 @@ static void IRAM_ATTR T_Update_Chan_LFO(channel_ *CH, int **buf, int length)
 
 
 template<int algo>
-static void T_Update_Chan_Int(channel_ *CH, int **buf, int length)
+static void IRAM_ATTR T_Update_Chan_Int(channel_ *CH, int **buf, int length)
 {
 	int in0, in1, in2, in3, en0, en1, en2, en3;
 	// Check if the channel has reached the end of the update.
@@ -1435,7 +1450,7 @@ static void T_Update_Chan_Int(channel_ *CH, int **buf, int length)
 
 
 template<int algo>
-static void T_Update_Chan_LFO_Int(channel_ *CH, int **buf, int length)
+static void IRAM_ATTR T_Update_Chan_LFO_Int(channel_ *CH, int **buf, int length)
 {
 	int in0, in1, in2, in3, en0, en1, en2, en3;
 	// Check if the channel has reached the end of the update.

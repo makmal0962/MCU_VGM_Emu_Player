@@ -29,7 +29,8 @@
 extern "C" {
 #endif
 
-// Change it if you need to do long update
+// Sizes the LFO scratch buffers in ym2612.cpp. YM2612_Update does not bounds-check, so
+// every call must use length <= this value (VgmCore: cfg::Batch). Upstream value: 4096.
 #define	MAX_UPDATE_LENGTH   1024
 
 // Gens always uses 16 bits sound (in 32 bits buffer) and do the convertion later if needed.
@@ -148,8 +149,9 @@ void YM2612_Update(int **buf, int length);
 /* Gens */
 
 void YM2612_DacAndTimers_Update(int **buffer, int length);
-void YM2612_Timers_Update(int length);
-void YM2612_GetDac(int *left, int *right);
+// Local additions: DacAndTimers_Update split, for callers that mix the DAC themselves.
+void YM2612_Timers_Update(int length);              // advance timers only
+void YM2612_GetDac(int *left, int *right);          // current channel 6 DAC level, 0 if DAC off
 void YM2612_Special_Update(void);
 int YM2612_Get_Reg(int regID);
 

@@ -3,7 +3,8 @@
 #include "esp_timer.h"
 #include <Arduino.h>
 
-// I moved this so i can use standard toolchain without additional build flags.
+// SN76489 attenuation table, 2 dB per step; 15 = off.
+// Defined here (not in the header) to stay compatible with the default toolchain flags.
 const int16_t Sn76489::Vol[16] = {
     2048, 1626, 1292, 1026, 815, 647, 514, 408,
     324, 257, 205, 162, 129, 102, 81, 0
@@ -11,7 +12,11 @@ const int16_t Sn76489::Vol[16] = {
 
 namespace {
 constexpr uint32_t VgmRate = 44100;
+// Longest command plus operands. parse() only runs a command when this many bytes are
+// buffered (or the stream ended), so exec() never pops half a command.
 constexpr uint32_t MinBytes = 16;
+
+static_assert(cfg::Batch <= MAX_UPDATE_LENGTH, "Batch exceeds YM2612 scratch buffers");
 }  // namespace
 
 VgmCore::VgmCore(Ring& ring) : ring_(ring) {}
@@ -39,8 +44,9 @@ void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
   psgLen_ = 0;
   sr_ = VgmRate;
   if (hasYm_) {
+    // YM2612_Init rebuilds large tables; only redo it when the clock changes.
     if (ymInitClock_ != h.ymClock) {
-      if (YM2612_Init(static_cast<int>(h.ymClock), static_cast<int>(sr_), 1)) hasYm_ = false;
+      if (YM2612_Init(static_cast<int>(h.ymClock), static_cast<int>(sr_), 0)) hasYm_ = false;
       else ymInitClock_ = h.ymClock;
     }
     if (hasYm_) YM2612_Reset();
@@ -51,6 +57,7 @@ void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
 }
 
 
+// Render FM for [fmLen_, upTo). Timers advance over the same span.
 void VgmCore::flushFm(uint32_t upTo) {
   if (!hasYm_ || upTo <= fmLen_) return;
   int len = static_cast<int>(upTo - fmLen_);
@@ -69,6 +76,8 @@ void VgmCore::flushPsg(uint32_t upTo) {
     psgBuf_[psgLen_] = static_cast<int16_t>((psg_.sample() * cfg::PsgGainQ8) >> 8);
 }
 
+// Pass 1: run commands, flushing FM/PSG only when a write needs the chip state up to
+// pos_, and record the DAC level per sample. Pass 2: mix everything to 16-bit stereo.
 void VgmCore::renderBlock(int16_t* out, uint32_t n) {
   if (n > cfg::Batch) n = cfg::Batch;
   fmLen_ = 0;
@@ -76,7 +85,11 @@ void VgmCore::renderBlock(int16_t* out, uint32_t n) {
   for (uint32_t i = 0; i < n;) {
     pos_ = i;
     parse();
-    uint32_t run = outWait_ ? (outWait_ < n - i ? outWait_ : n - i) : 1;
+    // Active PCM streams can update the YM DAC at any output sample, so don't
+    // let the normal wait batching skip over stream ticks.
+    uint32_t run = pcmStreamPlaying_ ? 1 :
+        (outWait_ ? (outWait_ < n - i ? outWait_ : n - i) : 1);
+    tickPcmStream();
     int dl = 0, dr = 0;
     if (hasYm_) YM2612_GetDac(&dl, &dr);
     for (uint32_t k = 0; k < run; k++) {
@@ -105,14 +118,16 @@ void VgmCore::renderBlock(int16_t* out, uint32_t n) {
   }
 }
 
+// Run commands until a wait is queued or the stream runs dry.
+// During a loop handoff the stream keeps flowing from Ring's cache, so no stall here.
 void VgmCore::parse() {
-  while (outWait_ == 0 && !finished_ && !ring_.seekReq) {
+  while (outWait_ == 0 && !finished_) {
     if (blkRemain_) {
       if (!drainBlock()) return;
       continue;
     }
-    uint32_t n = ring_.used();
-    if (n < MinBytes && !ring_.eof) return;
+    uint32_t n = ring_.avail();
+    if (n < MinBytes && !ring_.ended()) return;
     if (n == 0) {
       finished_ = true;
       return;
@@ -133,7 +148,7 @@ void VgmCore::exec(uint8_t c) {
       uint8_t d = ring_.pop();
       if (!hasYm_) return;
       if (c == 0x52) {
-        if (a != 0x2A) flushFm(pos_);  // DAC write needs no FM sync
+        if (a != 0x2A) flushFm(pos_);  // DAC data write needs no FM sync
         YM2612_Write(0, a);
         YM2612_Write(1, d);
       } else {
@@ -164,13 +179,87 @@ void VgmCore::exec(uint8_t c) {
     case 0xE0:
       pcmPos_ = pop4();
       return;
+    case 0x90: { // Setup PCM stream: id, chip, port, register/command
+      uint8_t id = ring_.pop();
+      uint8_t chip = ring_.pop();
+      uint8_t port = ring_.pop();
+      uint8_t command = ring_.pop();
+      if (id == 0 && chip == 0x02 && port == 0 && command == 0x2A) {
+        pcmStreamConfigured_ = true;
+        pcmStreamChip_ = chip;
+        pcmStreamPort_ = port;
+        pcmStreamCommand_ = command;
+      }
+      return;
+    }
+    case 0x91: { // Set stream data bank and sample stepping
+      uint8_t id = ring_.pop();
+      uint8_t bank = ring_.pop();
+      uint8_t step = ring_.pop();
+      uint8_t base = ring_.pop();
+      if (id == 0) {
+        pcmStreamBank_ = bank;
+        pcmStreamStep_ = step ? step : 1;
+        pcmStreamBase_ = base;
+      }
+      return;
+    }
+    case 0x92: { // Set stream frequency
+      uint8_t id = ring_.pop();
+      uint32_t freq = pop4();
+      if (id == 0) pcmStreamFreq_ = freq;
+      return;
+    }
+    case 0x93: { // Start stream at a PCM bank offset
+      uint8_t id = ring_.pop();
+      uint32_t offset = pop4();
+      uint8_t mode = ring_.pop();
+      uint32_t length = pop4();
+      if (id == 0 && pcmStreamConfigured_ && pcmStreamBank_ == 0 &&
+          pcmStreamFreq_ && pcm_ && offset < pcmSize_) {
+        pcmPos_ = offset;
+        // Mode 0 is an explicit byte count; mode 2 plays to bank end.
+        // Unsupported modes are safely ignored rather than misinterpreted.
+        if (mode == 0) {
+          uint32_t available = pcmSize_ - offset;
+          pcmStreamEnd_ = offset + (length < available ? length : available);
+          pcmStreamRateAcc_ = 0;
+          pcmStreamPlaying_ = pcmPos_ < pcmStreamEnd_;
+        } else if (mode == 2) {
+          pcmStreamEnd_ = pcmSize_;
+          pcmStreamRateAcc_ = 0;
+          pcmStreamPlaying_ = pcmPos_ < pcmStreamEnd_;
+        } else {
+          pcmStreamPlaying_ = false;
+        }
+      }
+      return;
+    }
+    case 0x94: { // Stop stream
+      uint8_t id = ring_.pop();
+      if (id == 0) pcmStreamPlaying_ = false;
+      return;
+    }
+    case 0x95: { // Fast start: stream id, block id, flags
+      uint8_t id = ring_.pop();
+      uint8_t blockId = ring_.pop();
+      ring_.pop(); // flags
+      if (id == 0 && pcmStreamConfigured_ && pcmStreamFreq_ &&
+          blockId == 0 && pcmSize_) {
+        pcmPos_ = 0;
+        pcmStreamEnd_ = pcmSize_;
+        pcmStreamRateAcc_ = 0;
+        pcmStreamPlaying_ = true;
+      }
+      return;
+    }
   }
 
   if ((c & 0xF0) == 0x70) {
     addWait((c & 0x0F) + 1);
     return;
   }
-  if ((c & 0xF0) == 0x80) {
+  if ((c & 0xF0) == 0x80) {  // 0x8n: DAC sample from PCM bank, then wait n
     uint8_t d = pcmPos_ < pcmSize_ ? pcm_[pcmPos_++] : 0x80;
     if (hasYm_) {
       YM2612_Write(0, 0x2A);
@@ -180,6 +269,28 @@ void VgmCore::exec(uint8_t c) {
     return;
   }
   skip(operandLen(c));
+}
+
+uint8_t VgmCore::popStreamByte() {
+  if (pcmPos_ >= pcmStreamEnd_ || pcmPos_ >= pcmSize_) {
+    pcmStreamPlaying_ = false;
+    return 0x80;
+  }
+  uint8_t value = pcm_[pcmPos_];
+  pcmPos_ += pcmStreamStep_;
+  if (pcmPos_ >= pcmStreamEnd_ || pcmPos_ >= pcmSize_)
+    pcmStreamPlaying_ = false;
+  return value;
+}
+
+void VgmCore::tickPcmStream() {
+  if (!pcmStreamPlaying_ || !hasYm_ || !pcmStreamFreq_) return;
+  pcmStreamRateAcc_ += pcmStreamFreq_;
+  while (pcmStreamRateAcc_ >= sr_ && pcmStreamPlaying_) {
+    pcmStreamRateAcc_ -= sr_;
+    YM2612_Write(0, 0x2A);
+    YM2612_Write(1, popStreamByte());
+  }
 }
 
 void VgmCore::addWait(uint32_t n) {
@@ -198,8 +309,8 @@ void VgmCore::beginBlock() {
 
 bool VgmCore::drainBlock() {
   while (blkRemain_) {
-    if (!ring_.used()) {
-      if (ring_.eof) {
+    if (!ring_.avail()) {
+      if (ring_.ended()) {
         blkRemain_ = 0;
         finished_ = true;
       }
@@ -214,13 +325,11 @@ bool VgmCore::drainBlock() {
   return true;
 }
 
+// End command: loop back via Ring (cache first, file refill in background) or finish.
 void VgmCore::onEnd() {
   if (hdr_.loopOffset && loopsLeft_) {
-    // Serial.printf("looping, %u loops left\n", (unsigned)loopsLeft_);
     loopsLeft_--;
-    ring_.seekTo = hdr_.loopOffset;
-    __sync_synchronize();
-    ring_.seekReq = true;
+    ring_.loop(hdr_.loopOffset);
   } else {
     finished_ = true;
   }

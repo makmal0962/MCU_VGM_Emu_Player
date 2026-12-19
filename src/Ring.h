@@ -14,6 +14,12 @@
 #include <stdint.h>
 #include "config.h"
 
+// GCC compiler/memory barrier used by the single-producer/single-consumer ring.
+// Supported by both the ESP32 and RP2040 GCC toolchains.
+#ifndef RING_MEMORY_BARRIER
+#define RING_MEMORY_BARRIER() __sync_synchronize()
+#endif
+
 struct Ring {
   static constexpr uint32_t Mask = cfg::RingSize - 1;
 
@@ -55,7 +61,7 @@ struct Ring {
     inCache = true;
     ringValid = false;
     seekTo = off;
-    __sync_synchronize();
+    RING_MEMORY_BARRIER();
     seekReq = true;
   }
 
@@ -68,7 +74,7 @@ struct Ring {
   uint8_t* writePtr() { return buf + (head & Mask); }
 
   void commit(uint32_t n) {
-    __sync_synchronize();
+    RING_MEMORY_BARRIER();
     head = head + n;
   }
 
@@ -80,7 +86,7 @@ struct Ring {
     }
     if (!used()) return 0;
     uint8_t b = buf[tail & Mask];
-    __sync_synchronize();
+    RING_MEMORY_BARRIER();
     tail = tail + 1;
     return b;
   }

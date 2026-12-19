@@ -96,7 +96,7 @@ private:
   uint32_t pcmStreamStart_ = 0;
   bool pcmStreamReverse_ = false;
   bool pcmStreamLoop_ = false;
-  static constexpr uint8_t PcmBlockSlots = 16;
+  static constexpr uint8_t PcmBlockSlots = 32;
   uint32_t pcmBlockStart_[PcmBlockSlots]{};
   uint32_t pcmBlockLength_[PcmBlockSlots]{};
   uint8_t pcmBlockCount_ = 0;

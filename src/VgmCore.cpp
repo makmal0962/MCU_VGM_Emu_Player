@@ -18,7 +18,9 @@
  */
 #include "VgmCore.h"
 #include <stdlib.h>
+#if ESP32_SYNTH
 #include "esp_timer.h"
+#endif
 #include <Arduino.h>
 
 // SN76489 attenuation table, 2 dB per step; 15 = off.
@@ -41,7 +43,7 @@ VgmCore::VgmCore(Ring& ring) : ring_(ring) {}
 
 void VgmCore::allocPcm() {
   pcmCap_ = cfg::PcmBankMax;
-  while (!(pcm_ = (uint8_t*)malloc(pcmCap_)) && pcmCap_ > 8192) pcmCap_ /= 2;
+  while (!(pcm_ = (uint8_t*)malloc(pcmCap_)) && pcmCap_ > 8192) pcmCap_ -= 8192;
   if (!pcm_) pcmCap_ = 0;
 }
 
@@ -78,7 +80,11 @@ void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
   }
   psg_.start(hasPsg_ ? h.psgClock : 3579545, sr_);
   if (!pcm_) allocPcm();  // after YM tables claim heap
+#if ESP32_SYNTH
   Serial.printf("heap free=%u largest=%u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+#elif PICO_SYNTH
+  Serial.println("heap metrics: ESP-IDF heap API unavailable on RP2040");
+#endif
 }
 
 
@@ -87,11 +93,19 @@ void VgmCore::flushFm(uint32_t upTo) {
   if (!hasYm_ || upTo <= fmLen_) return;
   int len = static_cast<int>(upTo - fmLen_);
   int* b[2] = {fmL_ + fmLen_, fmR_ + fmLen_};
-  int64_t t = esp_timer_get_time();
+#if ESP32_SYNTH
+  int64_t startUs = esp_timer_get_time();
+#else
+  uint32_t startUs = micros();
+#endif
   YM2612_ClearBuffer(b, len);
   YM2612_Update(b, len);
   YM2612_Timers_Update(len);
-  ymUs += esp_timer_get_time() - t;
+#if ESP32_SYNTH
+  ymUs += esp_timer_get_time() - startUs;
+#else
+  ymUs += static_cast<uint32_t>(micros() - startUs); // wrap-safe for short render blocks
+#endif
   fmLen_ = upTo;
 }
 
@@ -244,24 +258,23 @@ void VgmCore::exec(uint8_t c) {
       uint32_t offset = pop4();
       uint8_t mode = ring_.pop();
       uint32_t length = pop4();
-      if (id == 0 && pcmStreamConfigured_ && pcmStreamBank_ == 0 &&
-          pcmStreamFreq_ && pcm_ && offset < pcmSize_) {
-        pcmPos_ = offset;
-        // Mode 0 is an explicit byte count; mode 2 plays to bank end.
-        // Unsupported modes are safely ignored rather than misinterpreted.
-        if (mode == 0) {
-          uint32_t available = pcmSize_ - offset;
-          pcmStreamEnd_ = offset + (length < available ? length : available);
-          pcmStreamRateAcc_ = 0;
-          pcmStreamPlaying_ = pcmPos_ < pcmStreamEnd_;
-        } else if (mode == 2) {
-          pcmStreamEnd_ = pcmSize_;
-          pcmStreamRateAcc_ = 0;
-          pcmStreamPlaying_ = pcmPos_ < pcmStreamEnd_;
-        } else {
-          pcmStreamPlaying_ = false;
-        }
-      }
+      if (id != 0 || !pcmStreamConfigured_ || pcmStreamBank_ != 0 ||
+          !pcmStreamFreq_ || !pcm_) return;
+      uint8_t lenMode = mode & 0x0F;  // 1=steps 2=ms 3=to end
+      if (offset != 0xFFFFFFFF) pcmPos_ = offset;  // -1 keeps position
+      if (pcmPos_ >= pcmSize_ || lenMode == 0 || lenMode > 3) return;
+      uint64_t span;
+      if (lenMode == 1) span = (uint64_t)length * pcmStreamStep_;
+      else if (lenMode == 2) span = (uint64_t)length * pcmStreamFreq_ / 1000 * pcmStreamStep_;
+      else span = pcmSize_ - pcmPos_;
+      uint32_t avail = pcmSize_ - pcmPos_;
+      pcmStreamStart_ = pcmPos_;
+      pcmStreamEnd_ = pcmPos_ + (span < avail ? (uint32_t)span : avail);
+      pcmStreamLoop_ = (mode & 0x80) != 0;
+      pcmStreamReverse_ = (mode & 0x10) != 0;
+      if (pcmStreamReverse_) pcmPos_ = pcmStreamEnd_ - 1;
+      pcmStreamRateAcc_ = 0;
+      pcmStreamPlaying_ = pcmStreamEnd_ > pcmStreamStart_;
       return;
     }
     case 0x94: { // Stop stream
@@ -422,6 +435,10 @@ uint32_t VgmCore::operandLen(uint8_t c) {
   if (c >= 0xC0 && c <= 0xDF) return 3;
   if (c >= 0xE1) return 4;
   switch (c) {
+    case 0x64:
+      return 3;
+    case 0x68:
+      return 11;
     case 0x90:
     case 0x91:
     case 0x95:

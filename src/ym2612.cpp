@@ -59,6 +59,17 @@
  *  6. MAX_UPDATE_LENGTH 4096 -> 1024 (ym2612.hpp); SIN_TAB is const.
  */
 
+#ifndef ESP32_SYNTH
+#define ESP32_SYNTH 0
+#endif
+#ifndef PICO_SYNTH
+#define PICO_SYNTH 0
+#endif
+#if (ESP32_SYNTH + PICO_SYNTH) != 1
+#error "Define exactly one of ESP32_SYNTH or PICO_SYNTH to 1"
+#endif
+
+#include "config.h"
 #include "ym2612.hpp"
 // C includes.
 #include <stdio.h>
@@ -174,7 +185,7 @@ static const int *SIN_TAB[SIN_LENGTH];			// SINUS TABLE (pointer on TL TABLE)
 // static const int *TL_TAB = TL_TAB_FLASH;
 // static int TL_TAB[TL_LENGTH * 2];
 static int *TL_TAB;
-#ifdef ESP32_SYNTH
+#if ESP32_SYNTH
 static unsigned int *ENV_TAB;
 #else
 static unsigned int ENV_TAB[2 * ENV_LENGTH + 8];
@@ -1698,16 +1709,18 @@ int YM2612_Init(int Clock, int Rate, int Interpolation)
 	// ENV_TAB[0] -> ENV_TAB[ENV_LENGTH - 1]                                = attack curve
 	// ENV_TAB[ENV_LENGTH] -> ENV_TAB[2 * ENV_LENGTH - 1]   = decay curve
 
-    #ifdef ESP32_SYNTH
-		if (!ENV_TAB) {
-			ENV_TAB = (unsigned int *)heap_caps_malloc((2 * ENV_LENGTH + 8) * sizeof(unsigned int), MALLOC_CAP_8BIT);
-			if (!ENV_TAB) {
-				printf("ENV_TAB alloc error!\n");
-				return -1;
-			}
-		}
-		memset(ENV_TAB, 0x00, (2 * ENV_LENGTH + 8) * sizeof(unsigned int));
-	#endif
+#if ESP32_SYNTH
+    if (!ENV_TAB) {
+        ENV_TAB = (unsigned int *)heap_caps_malloc(
+            (2 * ENV_LENGTH + 8) * sizeof(unsigned int), MALLOC_CAP_8BIT);
+        if (!ENV_TAB) {
+            printf("ENV_TAB alloc error!\\n");
+            return -1;
+        }
+    }
+#endif
+    // ESP32 uses heap memory; Pico uses the statically allocated ENV_TAB.
+    memset(ENV_TAB, 0x00, (2 * ENV_LENGTH + 8) * sizeof(unsigned int));
 	for (i = 0; i < ENV_LENGTH; i++)
 	{
 		// Attack curve (x^8 - music level 2 Vectorman 2)

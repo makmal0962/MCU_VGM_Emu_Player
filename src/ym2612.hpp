@@ -155,6 +155,16 @@ void YM2612_GetDac(int *left, int *right);          // current channel 6 DAC lev
 void YM2612_Special_Update(void);
 int YM2612_Get_Reg(int regID);
 
+// Lightweight envelope-phase snapshot for visualizers. Each bit represents one
+// operator (bit 0..3). A channel can have operators in different phases.
+struct YM2612_EnvelopeStatus {
+  uint8_t attackMask;
+  uint8_t decayMask;
+  uint8_t sustainMask;
+  uint8_t releaseMask;
+};
+void YM2612_GetEnvelopeStatus(int channel, YM2612_EnvelopeStatus* status);
+
 /* Savestate functionality. */
 int YM2612_Save(unsigned char SAVE[0x200]);
 int YM2612_Restore(unsigned char SAVE[0x200]);

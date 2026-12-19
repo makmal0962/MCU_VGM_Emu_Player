@@ -417,3 +417,21 @@ uint32_t VgmCore::operandLen(uint8_t c) {
   }
   return 0;
 }
+
+
+void VgmCore::getVisualizerSnapshot(VisualizerSnapshot& snapshot) const {
+  snapshot.ymAvailable = hasYm_;
+  snapshot.psgAvailable = hasPsg_;
+  for (int channel = 0; channel < 6; ++channel) {
+    if (hasYm_) YM2612_GetEnvelopeStatus(channel, &snapshot.ym[channel]);
+    else snapshot.ym[channel] = {0, 0, 0, 0};
+  }
+  for (int channel = 0; channel < 4; ++channel) {
+    snapshot.psgVolume[channel] = psg_.getRegister(channel * 2 + 1) & 0x0F;
+    snapshot.psgAudible[channel] = hasPsg_ && psg_.isChannelAudible(channel);
+  }
+  for (int channel = 0; channel < 3; ++channel) {
+    snapshot.psgPeriod[channel] = psg_.getRegister(channel * 2) & 0x03FF;
+  }
+  snapshot.psgNoiseControl = psg_.getRegister(6) & 0x07;
+}

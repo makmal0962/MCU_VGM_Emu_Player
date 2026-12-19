@@ -2532,6 +2532,32 @@ int YM2612_Get_Reg(int regID)
 	return YM2612.REG[(regID >> 8) & 1][regID & 0xFF];
 }
 
+// Get envelope snapshots for visualizer.
+void YM2612_GetEnvelopeStatus(int channel, YM2612_EnvelopeStatus* status)
+{
+    if (!status) return;
+    status->attackMask = 0;
+    status->decayMask = 0;
+    status->sustainMask = 0;
+    status->releaseMask = 0;
+    if (channel < 0 || channel >= 6) return;
+
+    for (int op = 0; op < 4; ++op)
+    {
+        const int phase = YM2612.CHANNEL[channel].SLOT[op].Ecurp;
+        const uint8_t bit = (uint8_t)(1U << op);
+        switch (phase)
+        {
+            case ATTACK:   status->attackMask  |= bit; break;
+            case DECAY:    status->decayMask   |= bit; break;
+            case SUBSTAIN: status->sustainMask |= bit; break;
+            case RELEASE:  status->releaseMask |= bit; break;
+            default: break;
+        }
+    }
+}
+
+
 void YM2612_ClearBuffer(int **buffer, int length)
 {
 	// the MAME core does this before updating,

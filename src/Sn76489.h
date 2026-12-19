@@ -53,6 +53,15 @@ public:
         }
     }
 
+    // Read-only register snapshot for a channel visualizer.
+    uint16_t getRegister(uint8_t index) const {
+        return index < 8 ? psgRegisters[index] : 0;
+    }
+
+    bool isChannelAudible(uint8_t channel) const {
+        return channel < 4 && psgRegisters[channel * 2 + 1] != 0x0F;
+    }
+
     int32_t sample() {
         clockFractionAccumulator += internalClocksPerSampleQ16;
 

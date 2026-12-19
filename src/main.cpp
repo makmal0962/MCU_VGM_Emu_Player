@@ -46,6 +46,7 @@ File file;
 uint8_t loopCache[cfg::LoopCacheSize];
 uint32_t loopCacheLen = 0;
 
+// File read LED:
 constexpr uint32_t FileReadLedBytes = 1024;
 constexpr uint32_t FileReadLedPulseMs = 10;
 

@@ -26,6 +26,18 @@ public:
   void start(const VgmHeader& h, uint8_t loopRepeats);
   void renderBlock(int16_t* out, uint32_t n);
 
+  // Read-only chip activity data for an OLED visualizer.
+  struct VisualizerSnapshot {
+    YM2612_EnvelopeStatus ym[6];
+    uint8_t psgVolume[4];       // 0..15 attenuation; 15 means muted
+    uint16_t psgPeriod[3];      // tone period registers
+    uint8_t psgNoiseControl;    // SN76489 register 6
+    bool psgAudible[4];         // volume register is not muted
+    bool ymAvailable;
+    bool psgAvailable;
+  };
+  void getVisualizerSnapshot(VisualizerSnapshot& snapshot) const;
+
   uint32_t sampleRate() const { return sr_; }
   bool finished() const { return finished_; }
   uint64_t ymUs = 0;  // accumulated YM render time, for profiling

@@ -37,14 +37,10 @@ void VgmCore::start(const VgmHeader& h, uint8_t loopRepeats) {
   acc_ = 0;
   pcmSize_ = 0;
   pcmPos_ = 0;
-  pcmStreamConfigured_ = false;
+  pcmBlockCount_ = 0;
   pcmStreamPlaying_ = false;
-  pcmStreamFreq_ = 0;
-  pcmStreamRateAcc_ = 0;
-  pcmStreamWritesLeft_ = 0;
-  pcmStreamLoopLength_ = 0;
-  pcmStreamReverse_ = false;
   pcmStreamLoop_ = false;
+  pcmStreamReverse_ = false;
   blkDst_ = nullptr;
   blkRemain_ = 0;
   pos_ = 0;
@@ -218,59 +214,29 @@ void VgmCore::exec(uint8_t c) {
       if (id == 0) pcmStreamFreq_ = freq;
       return;
     }
-    case 0x93: { // Start/change stream position and playback length
+    case 0x93: { // Start stream at a PCM bank offset
       uint8_t id = ring_.pop();
       uint32_t offset = pop4();
       uint8_t mode = ring_.pop();
       uint32_t length = pop4();
-      if (id != 0 || !pcmStreamConfigured_ || pcmStreamBank_ != 0 ||
-          !pcmStreamFreq_ || !pcm_ || !pcmSize_) return;
-
-      // FFFFFFFF means retain the current position. Step base is an offset
-      // added to the selected start position, per the VGM DAC-stream spec.
-      if (offset != 0xFFFFFFFFu) {
-        uint64_t p = (uint64_t)offset + pcmStreamBase_;
-        pcmStreamStart_ = p < pcmSize_ ? (uint32_t)p : pcmSize_;
-        pcmPos_ = pcmStreamStart_;
-      } else {
-        pcmStreamStart_ = pcmPos_;
+      if (id == 0 && pcmStreamConfigured_ && pcmStreamBank_ == 0 &&
+          pcmStreamFreq_ && pcm_ && offset < pcmSize_) {
+        pcmPos_ = offset;
+        // Mode 0 is an explicit byte count; mode 2 plays to bank end.
+        // Unsupported modes are safely ignored rather than misinterpreted.
+        if (mode == 0) {
+          uint32_t available = pcmSize_ - offset;
+          pcmStreamEnd_ = offset + (length < available ? length : available);
+          pcmStreamRateAcc_ = 0;
+          pcmStreamPlaying_ = pcmPos_ < pcmStreamEnd_;
+        } else if (mode == 2) {
+          pcmStreamEnd_ = pcmSize_;
+          pcmStreamRateAcc_ = 0;
+          pcmStreamPlaying_ = pcmPos_ < pcmStreamEnd_;
+        } else {
+          pcmStreamPlaying_ = false;
+        }
       }
-
-      uint8_t lengthMode = mode & 0x0F;
-      pcmStreamReverse_ = (mode & 0x10) != 0;
-      pcmStreamLoop_ = (mode & 0x80) != 0;
-      pcmStreamRateAcc_ = 0;
-
-      // Mode 0 only changes the position; playback state/length is unchanged.
-      if (lengthMode == 0) return;
-
-      if (pcmStreamReverse_) {
-        if (pcmPos_ >= pcmSize_) pcmPos_ = pcmSize_ ? pcmSize_ - 1 : 0;
-        pcmStreamEnd_ = 0;
-      } else {
-        pcmStreamEnd_ = pcmSize_;
-      }
-
-      if (lengthMode == 1) { // number of chip write commands
-        pcmStreamWritesLeft_ = length;
-      } else if (lengthMode == 2) { // duration in milliseconds
-        pcmStreamWritesLeft_ = (uint64_t)pcmStreamFreq_ * length / 1000;
-      } else if (lengthMode == 3) { // until end of bank
-        if (pcmStreamReverse_)
-          pcmStreamWritesLeft_ = pcmPos_ / pcmStreamStep_ + 1;
-        else
-          pcmStreamWritesLeft_ = (pcmSize_ - pcmPos_ + pcmStreamStep_ - 1) / pcmStreamStep_;
-      } else {
-        pcmStreamPlaying_ = false;
-        return;
-      }
-      // A stream cannot read past the bank. Clamp explicit lengths to the
-      // number of data commands available in the selected direction.
-      uint32_t available = pcmStreamReverse_ ? pcmPos_ / pcmStreamStep_ + 1 :
-          (pcmSize_ - pcmPos_ + pcmStreamStep_ - 1) / pcmStreamStep_;
-      if (pcmStreamWritesLeft_ > available) pcmStreamWritesLeft_ = available;
-      pcmStreamLoopLength_ = pcmStreamWritesLeft_;
-      pcmStreamPlaying_ = pcmStreamWritesLeft_ != 0 && pcmPos_ < pcmSize_;
       return;
     }
     case 0x94: { // Stop stream
@@ -280,20 +246,24 @@ void VgmCore::exec(uint8_t c) {
     }
     case 0x95: { // Fast start: stream id, block id, flags
       uint8_t id = ring_.pop();
-      uint8_t blockId = ring_.pop();
+      uint16_t blockId = ring_.pop();
+      blockId |= static_cast<uint16_t>(ring_.pop()) << 8;
       uint8_t flags = ring_.pop();
       if (id == 0 && pcmStreamConfigured_ && pcmStreamFreq_ &&
-          blockId == 0 && pcmSize_) {
-        pcmStreamStart_ = pcmStreamBase_ < pcmSize_ ? pcmStreamBase_ : 0;
-        pcmPos_ = (flags & 0x10) ? pcmSize_ - 1 : pcmStreamStart_;
-        pcmStreamReverse_ = (flags & 0x10) != 0;
-        pcmStreamLoop_ = (flags & 0x01) != 0;
-        pcmStreamEnd_ = pcmStreamReverse_ ? 0 : pcmSize_;
-        pcmStreamWritesLeft_ = pcmStreamReverse_ ? pcmPos_ / pcmStreamStep_ + 1 :
-            (pcmSize_ - pcmPos_ + pcmStreamStep_ - 1) / pcmStreamStep_;
-        pcmStreamLoopLength_ = pcmStreamWritesLeft_;
+          blockId < pcmBlockCount_ && pcmBlockLength_[blockId]) {
+        // 0x95 selects an individual recorded-data block in the bank,
+        // not the whole concatenated bank. Furnace files commonly have
+        // several sample blocks and switch among them during playback.
+        uint32_t blockStart = pcmBlockStart_[blockId];
+        uint32_t blockLength = pcmBlockLength_[blockId];
+        uint32_t blockEnd = blockStart + blockLength;
+        pcmStreamStart_ = blockStart + pcmStreamBase_;
+        pcmStreamEnd_ = blockEnd;
         pcmStreamRateAcc_ = 0;
-        pcmStreamPlaying_ = pcmStreamWritesLeft_ != 0;
+        pcmStreamLoop_ = (flags & 0x01) != 0;
+        pcmStreamReverse_ = (flags & 0x10) != 0;
+        pcmPos_ = pcmStreamReverse_ ? (pcmStreamEnd_ - 1) : pcmStreamStart_;
+        pcmStreamPlaying_ = pcmPos_ >= blockStart && pcmPos_ < pcmStreamEnd_;
       }
       return;
     }
@@ -316,35 +286,23 @@ void VgmCore::exec(uint8_t c) {
 }
 
 uint8_t VgmCore::popStreamByte() {
-  if (!pcmStreamPlaying_ || !pcmSize_ || !pcmStreamWritesLeft_) {
+  if (!pcmStreamPlaying_ || pcmPos_ >= pcmStreamEnd_ || pcmPos_ >= pcmSize_) {
     pcmStreamPlaying_ = false;
     return 0x80;
   }
-
-  uint32_t readPos = pcmPos_;
-  if (readPos >= pcmSize_) {
-    pcmStreamPlaying_ = false;
-    return 0x80;
-  }
-  uint8_t value = pcm_[readPos];
+  uint8_t value = pcm_[pcmPos_];
   if (pcmStreamReverse_) {
-    if (pcmPos_ >= pcmStreamStep_) pcmPos_ -= pcmStreamStep_;
-    else pcmPos_ = 0;
+    if (pcmPos_ < pcmStreamStart_ + pcmStreamStep_) {
+      if (pcmStreamLoop_) pcmPos_ = pcmStreamEnd_ - 1;
+      else pcmStreamPlaying_ = false;
+    } else {
+      pcmPos_ -= pcmStreamStep_;
+    }
   } else {
     pcmPos_ += pcmStreamStep_;
-  }
-  pcmStreamWritesLeft_--;
-
-  if (!pcmStreamWritesLeft_) {
-    if (pcmStreamLoop_) {
-      pcmPos_ = pcmStreamReverse_ ?
-          (pcmStreamStart_ < pcmSize_ ? pcmStreamStart_ : pcmSize_ - 1) :
-          (pcmStreamStart_ < pcmSize_ ? pcmStreamStart_ : 0);
-      // Keep the configured length for seamless repeat.
-      pcmStreamWritesLeft_ = pcmStreamLoopLength_;
-      if (!pcmStreamWritesLeft_) pcmStreamPlaying_ = false;
-    } else {
-      pcmStreamPlaying_ = false;
+    if (pcmPos_ >= pcmStreamEnd_) {
+      if (pcmStreamLoop_) pcmPos_ = pcmStreamStart_;
+      else pcmStreamPlaying_ = false;
     }
   }
   return value;
@@ -371,6 +329,8 @@ void VgmCore::beginBlock() {
   uint8_t type = ring_.pop();
   uint32_t size = pop4() & 0x7FFFFFFF;
   blkRemain_ = size;
+  blkType_ = type;
+  blkBlockStart_ = pcmSize_;
   blkDst_ = (type == 0x00 && pcm_) ? pcm_ + pcmSize_ : nullptr;
 }
 
@@ -387,7 +347,15 @@ bool VgmCore::drainBlock() {
     if (blkDst_ && blkDst_ < pcm_ + pcmCap_) *blkDst_++ = b;
     blkRemain_--;
   }
-  if (blkDst_) pcmSize_ = blkDst_ - pcm_;
+  if (blkDst_) {
+    pcmSize_ = blkDst_ - pcm_;
+    uint32_t storedLength = pcmSize_ - blkBlockStart_;
+    if (storedLength && pcmBlockCount_ < PcmBlockSlots) {
+      pcmBlockStart_[pcmBlockCount_] = blkBlockStart_;
+      pcmBlockLength_[pcmBlockCount_] = storedLength;
+      pcmBlockCount_++;
+    }
+  }
   blkDst_ = nullptr;
   return true;
 }

@@ -64,7 +64,7 @@ private:
   uint32_t pcmSize_ = 0;
   uint32_t pcmPos_ = 0;
 
-  // VGM 1.70 PCM stream commands (single YM2612 DAC stream for now).
+  // VGM DAC stream commands (single YM2612 DAC stream for now).
   bool pcmStreamConfigured_ = false;
   bool pcmStreamPlaying_ = false;
   uint8_t pcmStreamChip_ = 0x02; // YM2612
@@ -77,10 +77,14 @@ private:
   uint32_t pcmStreamRateAcc_ = 0;
   uint32_t pcmStreamEnd_ = 0;
   uint32_t pcmStreamStart_ = 0;
-  uint32_t pcmStreamWritesLeft_ = 0;
-  uint32_t pcmStreamLoopLength_ = 0;
   bool pcmStreamReverse_ = false;
   bool pcmStreamLoop_ = false;
+  static constexpr uint8_t PcmBlockSlots = 16;
+  uint32_t pcmBlockStart_[PcmBlockSlots]{};
+  uint32_t pcmBlockLength_[PcmBlockSlots]{};
+  uint8_t pcmBlockCount_ = 0;
+  uint32_t blkBlockStart_ = 0;
+  uint8_t blkType_ = 0xFF;
   uint8_t* blkDst_ = nullptr;
   uint32_t blkRemain_ = 0;
 

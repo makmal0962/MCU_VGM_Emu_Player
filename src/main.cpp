@@ -323,6 +323,7 @@ void uiBegin() {
   btnPlay.begin();
   btnMode.begin();
   OledDisplay::instance().init(&settings);
+  OledDisplay::instance().playIntro();
 }
 
 void uiStatus(const char* text) { OledDisplay::instance().setStatus(text); }
@@ -524,7 +525,7 @@ void synthStep() {
     case Playing: {
       if (!stopReq) {
         if (paused && gainNow == 0) {
-          tapSilence(cfg::Batch);
+          // tapSilence(cfg::Batch);
           vTaskDelay(pdMS_TO_TICKS(10));
           break;
         }
@@ -598,6 +599,7 @@ void setup() {
 #if ESP32_SYNTH
   xTaskCreatePinnedToCore(synthTask, "synth", 8192, nullptr, 5, nullptr, 0);
 #endif
+  while (OledDisplay::instance().isAnimating()) delay(10);
 }
 
 void loop() {

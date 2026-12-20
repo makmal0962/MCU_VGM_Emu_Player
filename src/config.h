@@ -114,7 +114,7 @@ constexpr int PinOledSda = PIN_OLED_SDA;
 constexpr int PinOledScl = PIN_OLED_SCL;
 
 constexpr uint32_t OledI2cHz = 800000;
-constexpr uint32_t OledFrameMs = 33;
+constexpr uint32_t OledFrameMs = 25;
 
 constexpr uint32_t BtnDebounceMs = 50;
 constexpr uint32_t BtnLongMs = 1000;

@@ -12,6 +12,7 @@ Currently, this project supports Mega Drive-style VGM playback using the YM2612 
 - Emulates the Yamaha YM2612 FM using the Gens-based emulator and the SN76489 PSG chips in software.
 - Mixes FM, YM2612 DAC, and PSG audio into 16-bit stereo PCM.
 - Outputs audio at 44.1 kHz through I2S.
+- Has SSD1306 OLED display and buttons UI. (work for ESP32 only)
 - Automatically moves to the next track when playback finishes.
 - Supports a small serial control interface for skipping tracks.
 - Uses a ring buffer to stream VGM commands while the synth task keeps rendering audio.
@@ -23,19 +24,24 @@ It's still WIP, so compatibility and playback behavior may depend on the VGM fil
 
 ## Hardware
 
-The default `esp32dev` environment uses these I2S pins:
+The default `esp32dev` environment uses these pins:
 
-| Signal | GPIO |
-| --- | ---: |
-| BCLK | 27 |
-| LRCLK / WS | 25 |
-| DATA OUT | 4 |
+| Signal | GPIO | Override Flag |
+| --- | ---: | --- |
+| I2S BCLK | 27 | `PIN_I2S_BCK` |
+| I2S LRCLK / WS | 25 | `PIN_I2S_WS` |
+| I2S DATA OUT | 4 | `PIN_I2S_DOUT` |
+| Prev btn | 16 | `PIN_BTN_PREV` |
+| Play/pause btn | 18 | `PIN_BTN_PLAY` |
+| Next btn | 17 | `PIN_BTN_NEXT` |
+| Screen/menu btn | 19 | `PIN_BTN_MODE` |
+| I2C OLED SDA | 21 | `PIN_OLED_SDA` |
+| I2C OLED SCL | 22 | `PIN_OLED_SCL` |
+
 
 Connect the I2S output to a compatible DAC or I2S audio module.
 
-If your board uses different pins, you can override `PIN_I2S_BCK`, `PIN_I2S_WS`, and `PIN_I2S_DOUT` in the build flags.
-
-The onboard progress LED uses board's built-in LED (or GPIO 2 if not any). If your board routes its onboard LED differently, override it with `LED_BUILTIN` in the build flags.
+You can override them in using build flags in platformio.ini (eg: `-DPIN_BTN_PLAY=20`)
 
 ## Build and upload
 
@@ -134,6 +140,11 @@ These are tuning knobs, not magic numbers. Changing them can affect RAM usage, l
 - Loop playback is limited by `LoopRepeats`.
 - The player expects music files to be placed in the root of LittleFS; it doesn't recursively scan folders.
 - The included `partitions.csv` is designed for a flash layout that can fit the configured app and filesystem partitions. Check your module's flash size before using it.
+
+## TODO
+
+- Add SD card support
+- Add file browser
 
 ## Credits
 

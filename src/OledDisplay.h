@@ -30,11 +30,19 @@ class OledDisplay {
     return d;
   }
 
+  // Request the startup intro. OLED task renders it asynchronously.
+  void playIntro() {
+    m_introStart = millis();
+    m_introAnimating = true;
+  }
+
+  bool isAnimating() const { return m_introAnimating; }
+
   void init(const Settings* settings) {
     m_settings = settings;
     m_lock = xSemaphoreCreateMutex();
     m_u8g2.setBusClock(cfg::OledI2cHz);
-    m_u8g2.begin();
+    if (!m_oledStarted) m_u8g2.begin();
     allocFft();
     xTaskCreatePinnedToCore(taskEntry, "oled", 6144, this, 1, nullptr, 1);
   }
@@ -100,7 +108,7 @@ class OledDisplay {
   static constexpr int NYQUIST_BINS = FFT_SAMPLES / 2;
   static constexpr int NUM_BARS = 16;
   static constexpr uint32_t SCROLL_PAUSE_MS = 3000;
-  static constexpr int SCROLL_GAP = 64;
+  static constexpr int SCROLL_GAP = 32;
   static constexpr int SCROLL_SPEED = 20;  // px/sec
   static constexpr float WAVE_ZOOM = 0.5f;
   static constexpr int SLIDE_STEPS = 5;
@@ -115,6 +123,9 @@ class OledDisplay {
   OledDisplay() : m_u8g2(U8G2_R0, U8X8_PIN_NONE, cfg::PinOledScl, cfg::PinOledSda) {}
 
   U8G2_SSD1306_128X64_NONAME_F_HW_I2C m_u8g2;
+  bool m_oledStarted = false;
+  volatile bool m_introAnimating = false;
+  uint32_t m_introStart = 0;
   const Settings* m_settings = nullptr;
   SemaphoreHandle_t m_lock = nullptr;
 
@@ -176,14 +187,16 @@ class OledDisplay {
     for (;;) {
       const uint32_t frameStart = millis();
       const ScreenMode screen = m_screen;
-      const bool changed = screen != m_lastScreen;
-      if (changed) {
-        memcpy(m_prev, m_u8g2.getBufferPtr(), sizeof m_prev);
-        m_lastScreen = screen;
-      }
+      // const bool changed = screen != m_lastScreen;
+      // if (changed) {
+      //   memcpy(m_prev, m_u8g2.getBufferPtr(), sizeof m_prev);
+      //   m_lastScreen = screen;
+      // }
 
       m_u8g2.clearBuffer();
-      switch (screen) {
+      if (m_introAnimating) {
+        drawIntroFrame();
+      } else switch (screen) {
         case SCREEN_MAIN: drawMain(); break;
         // case SCREEN_META: drawMeta(); break;
         case SCREEN_FFT: drawFft(); break;
@@ -193,12 +206,74 @@ class OledDisplay {
       }
       if (screen != SCREEN_SETTINGS && m_volumeShowMs && millis() - m_volumeShowMs <= VOLUME_SHOW_MS) drawVolume();
 
-      if (changed) slideTransition();
+      // if (changed) slideTransition();
       m_u8g2.sendBuffer();
 
       const uint32_t spent = millis() - frameStart;
       vTaskDelay(spent < cfg::OledFrameMs ? pdMS_TO_TICKS(cfg::OledFrameMs - spent) : 1);
     }
+  }
+
+  void drawIntroFrame() {
+    constexpr uint32_t ASSEMBLE_MS = 700;
+    constexpr uint32_t HOLD_MS = 1000;
+    constexpr uint32_t EXIT_MS = 300;
+    constexpr int SPLIT_Y = 32; // Horizontal cut through the rendered logo
+    constexpr int FINAL_BASELINE = 38;
+
+    // Render the logo once into a temporary framebuffer, then animate its pixels.
+    m_u8g2.clearBuffer();
+    m_u8g2.setFont(u8g2_font_luBIS14_tr);
+    m_u8g2.drawUTF8((128 - m_u8g2.getUTF8Width("VGM Player")) / 2, FINAL_BASELINE, "VGM Player");
+    m_u8g2.setFont(u8g2_font_originalsans_tr);
+    m_u8g2.drawUTF8((128 - m_u8g2.getUTF8Width("by MikaTsuki")) / 2, FINAL_BASELINE + 18, "by MikaTsuki");
+
+    uint8_t logoBuffer[1024];
+    memcpy(logoBuffer, m_u8g2.getBufferPtr(), sizeof logoBuffer);
+    m_u8g2.clearBuffer();
+
+    const uint32_t elapsed = millis() - m_introStart;
+
+    if (elapsed < ASSEMBLE_MS) {
+      const int offset = 20 - (int)(elapsed * 20 / ASSEMBLE_MS);
+      for (int sy = 0; sy < 64; sy++) {
+        const int dy = sy < SPLIT_Y ? sy - offset : sy + offset;
+        if (dy < 0 || dy >= 64) continue;
+        for (int px = 0; px < 128; px++) {
+          const uint8_t bits = logoBuffer[(sy >> 3) * 128 + px];
+          if (bits & (1u << (sy & 7))) m_u8g2.drawPixel(px, dy);
+        }
+      }
+      return;
+    }
+
+    if (elapsed < ASSEMBLE_MS + HOLD_MS) {
+      memcpy(m_u8g2.getBufferPtr(), logoBuffer, sizeof logoBuffer);
+      return;
+    }
+
+    const uint32_t exitElapsed = elapsed - ASSEMBLE_MS - HOLD_MS;
+    if (exitElapsed < EXIT_MS) {
+      constexpr int SCANLINE_THICKNESS = 2; // Thicker horizontal bands
+      const int shift = (int)(exitElapsed * 140 / EXIT_MS);
+      for (int bandY = 0; bandY < 64; bandY += SCANLINE_THICKNESS) {
+        const int dx = ((bandY / SCANLINE_THICKNESS) & 1) ? -shift : shift;
+        const int bandEnd = (bandY + SCANLINE_THICKNESS < 64)
+                              ? bandY + SCANLINE_THICKNESS : 64;
+        for (int sy = bandY; sy < bandEnd; sy++) {
+          for (int px = 0; px < 128; px++) {
+            const int destX = px + dx;
+            if (destX < 0 || destX >= 128) continue;
+            const uint8_t bits = logoBuffer[(sy >> 3) * 128 + px];
+            if (bits & (1u << (sy & 7))) m_u8g2.drawPixel(destX, sy);
+          }
+        }
+      }
+      return;
+    }
+
+    // Mark animation complete; the next OLED task frame draws the normal UI.
+    m_introAnimating = false;
   }
 
   void slideTransition() {
@@ -230,12 +305,25 @@ class OledDisplay {
     snprintf(buf, n, "%s %u.%02uMHz", chip, (unsigned)(hz / 1000000), (unsigned)((hz / 10000) % 100));
   }
 
-  void drawScrollUTF8(const char* text, int y, uint32_t scrollStart) {
-    int tw = m_u8g2.getUTF8Width(text);
-    if (tw <= 128) { m_u8g2.drawUTF8(0, y, text); return; }
+  void drawScrollUTF8(const char* text, int y, uint32_t scrollStart, int x = 0, int width = 128) {
+    if (!text || width <= 0) return;
+
+    const int tw = m_u8g2.getUTF8Width(text);
+    // Keep drawing inside the requested horizontal area (e.g. clear of row icons).
+    m_u8g2.setClipWindow(x, 0, x + width - 1, 63);
+
+    if (tw <= width) {
+      m_u8g2.drawUTF8(x, y, text);
+      m_u8g2.setMaxClipWindow();
+      return;
+    }
 
     const uint32_t elapsed = millis() - scrollStart;
-    if (elapsed < SCROLL_PAUSE_MS) { m_u8g2.drawUTF8(0, y, text); return; }
+    if (elapsed < SCROLL_PAUSE_MS) {
+      m_u8g2.drawUTF8(x, y, text);
+      m_u8g2.setMaxClipWindow();
+      return;
+    }
 
     const uint32_t tScroll = elapsed - SCROLL_PAUSE_MS;
     const int period = tw + SCROLL_GAP;
@@ -244,11 +332,13 @@ class OledDisplay {
 
     if (timeInCycle < scrollDuration) {
       const int offset = (int)((timeInCycle * SCROLL_SPEED) / 1000);
-      m_u8g2.drawUTF8(-offset, y, text);
-      m_u8g2.drawUTF8(-offset + period, y, text);
+      m_u8g2.drawUTF8(x - offset, y, text);
+      m_u8g2.drawUTF8(x - offset + period, y, text);
     } else {
-      m_u8g2.drawUTF8(0, y, text);
+      m_u8g2.drawUTF8(x, y, text);
     }
+
+    m_u8g2.setMaxClipWindow();
   }
 
   void drawMain() {
@@ -274,24 +364,43 @@ class OledDisplay {
 
     const char* title = m_title[0] ? m_title : m_filename;
     m_u8g2.setFont(u8g2_font_originalsans_tr);
-    drawScrollUTF8(title, 19, m_scrollStart);
+    drawScrollUTF8(title, 18, m_scrollStart, 12, 116);
 
     int line = 30;
     m_u8g2.setFont(u8g2_font_open_iconic_all_1x_t);
+    m_u8g2.drawGlyph(0, 18, 0xE1);  // name icon
     m_u8g2.drawGlyph(0, line, 0xE5);  // artist icon
     m_u8g2.drawGlyph(0, line + 10, 0x86);  // game icon
     m_u8g2.drawGlyph(0, line + 20, 0x6B);  // date icon
 
     m_u8g2.setFont(u8g2_font_tinyunicode_tr);
-    m_u8g2.drawUTF8(12, line -2, m_artist);
-    m_u8g2.drawUTF8(12, line + 8, m_game);
-    m_u8g2.drawUTF8(12, line + 18, m_year);
+    drawScrollUTF8(m_artist, line - 2, m_scrollStart, 12, 116);
+    drawScrollUTF8(m_game, line + 8, m_scrollStart, 12, 116);
+    drawScrollUTF8(m_year, line + 18, m_scrollStart, 12, 116);
+
+    // Draw seek bar and time
+    const uint32_t dur = m_durationMs;
+    uint32_t pos = m_positionMs;
+    if (dur > 0 && pos > dur) pos = dur;
+
+    m_u8g2.drawFrame(0, 52, 128, 4);
+    if (dur > 0) {
+      const int fill = (int)(128ULL * pos / dur);
+      if (fill > 0) m_u8g2.drawBox(0, 52, fill, 4);
+    }
+
+    char posStr[10], durStr[10];
+    formatTime(pos, posStr);
+    formatTime(dur, durStr, true);
+    m_u8g2.setFont(u8g2_font_5x7_tf);
+    m_u8g2.drawStr(0, 63, posStr);
+    m_u8g2.drawStr(128 - m_u8g2.getStrWidth(durStr), 63, durStr);
 
     m_u8g2.setFont(u8g2_font_open_iconic_all_1x_t);
-    m_u8g2.drawGlyph(19, 64, 0xD7);                   // prev
-    m_u8g2.drawGlyph(73, 64, 0xD8);                   // next
-    m_u8g2.drawGlyph(46, 64, m_playing ? 0xD2 : 0xD3);  // pause / play
-    m_u8g2.drawGlyph(100, 64, 0xDB);                  // menu
+    m_u8g2.drawGlyph(35, 64, 0xD7);                   // prev
+    m_u8g2.drawGlyph(50, 64, m_playing ? 0xD2 : 0xD3);  // pause / play
+    m_u8g2.drawGlyph(69, 64, 0xD8);                   // next
+    m_u8g2.drawGlyph(84, 64, 0xDB);                  // menu
   }
 
   void drawMeta() {
@@ -437,6 +546,7 @@ class OledDisplay {
   void drawSettingsMenu() {
     m_u8g2.setFont(u8g2_font_tinyunicode_tr);
     m_u8g2.drawUTF8(0, 5, "Settings");
+    m_u8g2.drawHLine(0, 8, 128);
 
     const int rowH = 9, startY = 16;
     for (int r = 0; r < ROW_COUNT; r++) {

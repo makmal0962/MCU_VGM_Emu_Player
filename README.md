@@ -2,23 +2,22 @@
 
 A little VGM player running on an ESP32. It reads songs straight from flash, emulates the sound chips in software, and streams the audio out through I2S.
 
-The goal is pretty simple: get classic Mega Drive-style music playing on a small microcontroller, without turning the project into a giant framework.
+Goal: Play Mega Drive-style music playing on a small microcontroller.
 
 Currently, this project supports Mega Drive-style VGM playback using the YM2612 and SN76489.
 
 ## What it does
 
 - Plays uncompressed `.vgm` files stored in the ESP32's LittleFS flash filesystem.
-- Emulates the Yamaha YM2612 FM chip using the Gens-based emulator and the SN76489 PSG in software.
-- Mixes FM, PSG, and YM2612 DAC audio into 16-bit stereo PCM.
+- Emulates the Yamaha YM2612 FM using the Gens-based emulator and the SN76489 PSG chips in software.
+- Mixes FM, YM2612 DAC, and PSG audio into 16-bit stereo PCM.
 - Outputs audio at 44.1 kHz through I2S.
 - Automatically moves to the next track when playback finishes.
 - Supports a small serial control interface for skipping tracks.
 - Uses a ring buffer to stream VGM commands while the synth task keeps rendering audio.
-- Caches a short chunk from the beginning of a VGM loop to help keep playback going while LittleFS seeks back to the loop point.
+- Caches a short chunk from the beginning of a VGM loop to help keep playback going while filesystem seeks back to the loop point.
 - Reads GD3 metadata when available and prints the track information to the serial monitor.
 - Prints playback state, file position, buffer status, chip clocks, and heap diagnostics to help with debugging.
-- Pulses the onboard GPIO 2 LED as file-read progress advances.
 
 It's still WIP, so compatibility and playback behavior may depend on the VGM file.
 
@@ -36,7 +35,7 @@ Connect the I2S output to a compatible DAC or I2S audio module.
 
 If your board uses different pins, you can override `PIN_I2S_BCK`, `PIN_I2S_WS`, and `PIN_I2S_DOUT` in the build flags.
 
-The onboard progress LED uses GPIO 2. If your board routes its onboard LED differently, change the pin in `main.cpp` accordingly.
+The onboard progress LED uses board's built-in LED (or GPIO 2 if not any). If your board routes its onboard LED differently, override it with `LED_BUILTIN` in the build flags.
 
 ## Build and upload
 

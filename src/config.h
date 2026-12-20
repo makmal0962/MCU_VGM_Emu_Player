@@ -41,13 +41,36 @@
 #endif
 
 #ifndef PIN_I2S_BCK
-#define PIN_I2S_BCK 27
+#define PIN_I2S_BCK 26
 #endif
 #ifndef PIN_I2S_WS
 #define PIN_I2S_WS 25
 #endif
 #ifndef PIN_I2S_DOUT
-#define PIN_I2S_DOUT 4
+#define PIN_I2S_DOUT 27
+#endif
+
+#ifndef LED_BUILTIN
+#define LED_BUILTIN 2
+#endif
+
+#ifndef PIN_BTN_PREV
+#define PIN_BTN_PREV 16
+#endif
+#ifndef PIN_BTN_NEXT
+#define PIN_BTN_NEXT 17
+#endif
+#ifndef PIN_BTN_PLAY
+#define PIN_BTN_PLAY 18
+#endif
+#ifndef PIN_BTN_MODE
+#define PIN_BTN_MODE 19
+#endif
+#ifndef PIN_OLED_SDA
+#define PIN_OLED_SDA 21
+#endif
+#ifndef PIN_OLED_SCL
+#define PIN_OLED_SCL 22
 #endif
 
 namespace cfg {
@@ -82,6 +105,24 @@ constexpr int32_t YmGainQ8 = 230;
 constexpr int32_t PsgGainQ8 = 256;
 // Extra passes through the loop section before the track ends.
 constexpr uint8_t LoopRepeats = 2;
+
+constexpr int PinBtnPrev = PIN_BTN_PREV;
+constexpr int PinBtnNext = PIN_BTN_NEXT;
+constexpr int PinBtnPlay = PIN_BTN_PLAY;
+constexpr int PinBtnMode = PIN_BTN_MODE;
+constexpr int PinOledSda = PIN_OLED_SDA;
+constexpr int PinOledScl = PIN_OLED_SCL;
+
+constexpr uint32_t OledI2cHz = 800000;
+constexpr uint32_t OledFrameMs = 33;
+
+constexpr uint32_t BtnDebounceMs = 50;
+constexpr uint32_t BtnLongMs = 1000;
+constexpr uint32_t BtnHoldMs = 500;
+constexpr uint32_t BtnRepeatMs = 120;
+constexpr uint8_t VolStep = 5;
+constexpr uint8_t MaxLoops = 9;
+constexpr uint32_t SettingsSaveDelayMs = 2000;
 
 constexpr uint16_t MaxTracks = 128;
 constexpr uint8_t NameLen = 48;

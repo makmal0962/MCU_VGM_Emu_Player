@@ -27,6 +27,8 @@ struct VgmHeader {
   uint32_t loopOffset;
   uint32_t ymClock;
   uint32_t psgClock;
+  uint32_t totalSamples;
+  uint32_t loopSamples;
 };
 
 // VGM command interpreter and mixer for YM2612 (GENS core) + SN76489.

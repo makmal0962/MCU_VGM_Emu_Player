@@ -93,7 +93,7 @@ uint8_t loopCache[cfg::LoopCacheSize];
 uint32_t loopCacheLen = 0;
 
 constexpr uint32_t FileReadLedBytes = 1024;
-constexpr uint32_t FileReadLedPulseMs = 10;
+constexpr uint32_t FileReadLedPulseMs = 50;
 
 volatile uint32_t renderUs = 0;
 volatile uint32_t renderBlocks = 0;

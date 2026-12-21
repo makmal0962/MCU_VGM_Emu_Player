@@ -137,7 +137,7 @@ class OledDisplay {
   char m_title[96] = "";
   char m_game[96] = "";
   char m_artist[96] = "";
-  char m_year[32] = "";
+  char m_year[24] = "";
   char m_filename[96] = "";
   uint16_t m_index = 0, m_count = 0;
   uint32_t m_ymClock = 0, m_psgClock = 0;
@@ -234,6 +234,7 @@ class OledDisplay {
 
     const uint32_t elapsed = millis() - m_introStart;
 
+    // Assemble
     if (elapsed < ASSEMBLE_MS) {
       const int offset = 20 - (int)(elapsed * 20 / ASSEMBLE_MS);
       for (int sy = 0; sy < 64; sy++) {
@@ -247,14 +248,16 @@ class OledDisplay {
       return;
     }
 
+    // Hold
     if (elapsed < ASSEMBLE_MS + HOLD_MS) {
       memcpy(m_u8g2.getBufferPtr(), logoBuffer, sizeof logoBuffer);
       return;
     }
 
+    // Exit
     const uint32_t exitElapsed = elapsed - ASSEMBLE_MS - HOLD_MS;
     if (exitElapsed < EXIT_MS) {
-      constexpr int SCANLINE_THICKNESS = 2; // Thicker horizontal bands
+      constexpr int SCANLINE_THICKNESS = 2; // horizontal bands thickness
       const int shift = (int)(exitElapsed * 140 / EXIT_MS);
       for (int bandY = 0; bandY < 64; bandY += SCANLINE_THICKNESS) {
         const int dx = ((bandY / SCANLINE_THICKNESS) & 1) ? -shift : shift;
